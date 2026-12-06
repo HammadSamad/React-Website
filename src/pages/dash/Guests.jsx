@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import DashHeader from '../../components/dash/DashHeader.jsx';
 import Modal from '../../components/common/Modal.jsx';
 import Icon from '../../components/common/Icon.jsx';
 import { useData } from '../../context/DataContext.jsx';
 import { guestsApi } from '../../lib/api.js';
+import { useDebouncedValue } from '../../lib/useDebounced.js';
 const BLANK = { guestName: '', guestEmail: '', guestPhone: '', guestCountry: '' };
 const PHONE_RE = /^(?=(?:\D*\d){11,15}\D*$)[\d\s().+/-]*$/;
 const initials = (n = '') => n.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -11,20 +12,22 @@ const initials = (n = '') => n.split(' ').map((w) => w[0]).slice(0, 2).join('').
 export default function Guests() {
   const { guests, toggleVip, notify, refreshAll } = useData();
   const [q, setQ] = useState('');
+  const debouncedQ = useDebouncedValue(q);
   const [tab, setTab] = useState('all');
   const [detail, setDetail] = useState(null);
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState(BLANK);
   const [editingId, setEditingId] = useState(null);
   const [editForm, setEditForm] = useState(BLANK);
+  const [confirmDelete, setConfirmDelete] = useState(null);
 
   const vipCount = useMemo(() => guests.filter((g) => g.vip).length, [guests]);
 
   const filtered = useMemo(() => guests.filter((g) => {
     if (tab === 'vip' && !g.vip) return false;
-    if (!q) return true;
-    return `${g.guestName} ${g.guestEmail} ${g.guestCountry}`.toLowerCase().includes(q.toLowerCase());
-  }), [guests, tab, q]);
+    if (!debouncedQ) return true;
+    return `${g.guestName} ${g.guestEmail} ${g.guestCountry}`.toLowerCase().includes(debouncedQ.toLowerCase());
+  }), [guests, tab, debouncedQ]);
 
   const guest = detail ? guests.find((g) => (g._id || g.id) === detail) : null;
 
@@ -59,6 +62,18 @@ export default function Guests() {
       setEditingId(null);
       refreshAll();
       notify('Guest updated');
+    } catch (e) {
+      notify(e.message, 'error');
+    }
+  };
+
+  const deleteGuest = async () => {
+    if (!confirmDelete) return;
+    try {
+      await guestsApi.delete(confirmDelete);
+      setConfirmDelete(null);
+      refreshAll();
+      notify('Guest deleted');
     } catch (e) {
       notify(e.message, 'error');
     }
@@ -108,13 +123,16 @@ export default function Guests() {
                   <td>
                     <div className="row-actions">
                       <button className="btn btn--sm btn--ghost" onClick={() => setDetail(g._id || g.id)}>View</button>
+                      <button className="icon-btn icon-btn--danger" title="Delete guest" aria-label="Delete guest" onClick={() => setConfirmDelete(g._id || g.id)}><Icon name="trash" size={15} /></button>
                     </div>
                   </td>
                 </tr>
               ))}
+            {filtered.length === 0 && (
+              <tr><td colSpan={4} className="dash-empty"><Icon name="users" size={30} /><p>No guests found.</p></td></tr>
+            )}
             </tbody>
           </table>
-          {filtered.length === 0 && <div className="dash-empty"><Icon name="users" size={30} /><p>No guests found.</p></div>}
         </div>
       </section>
 
@@ -146,6 +164,20 @@ export default function Guests() {
             </div>
           </>
         )}
+      </Modal>
+
+      {/* Delete confirmation */}
+      <Modal
+        open={!!confirmDelete}
+        onClose={() => setConfirmDelete(null)}
+        title="Delete guest?"
+        subtitle="This will permanently remove the guest profile. This action cannot be undone."
+        footer={<>
+          <button className="btn btn--outline" onClick={() => setConfirmDelete(null)}>Keep guest</button>
+          <button className="btn btn--danger" onClick={deleteGuest}><Icon name="trash" size={15} /> Delete guest</button>
+        </>}
+      >
+        <p style={{ margin: 0, color: 'var(--ink-soft, #6b7280)', fontSize: '0.95rem' }}>Are you sure you want to permanently delete this guest? This cannot be undone.</p>
       </Modal>
 
       {/* Add */}

@@ -1,10 +1,11 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState, useEffect } from 'react';
 import DashHeader from '../../components/dash/DashHeader.jsx';
 import StatusBadge from '../../components/dash/StatusBadge.jsx';
 import Modal from '../../components/common/Modal.jsx';
 import Icon from '../../components/common/Icon.jsx';
 import { useData } from '../../context/DataContext.jsx';
-import { roomsApi, apiForm } from '../../lib/api.js';
+import { roomsApi } from '../../lib/api.js';
+import { useDebouncedValue } from '../../lib/useDebounced.js';
 const FILTERS = [
   { key: 'all', label: 'All' },
   { key: 'available', label: 'Available' },
@@ -45,6 +46,26 @@ function AmenityPicker({ value, onChange }) {
 /* ── Image Upload Zone ──────────────────────────────────────────── */
 function ImageUploadZone({ files, onChange, label = 'Room photos', max = 8 }) {
   const inputRef = useRef(null);
+  const [previewUrls, setPreviewUrls] = useState([]);
+  const urlsRef = useRef([]);
+
+  useEffect(() => {
+    // Clean up previous URLs
+    urlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+    urlsRef.current = [];
+
+    if (!files.length) {
+      setPreviewUrls([]);
+      return;
+    }
+    const urls = files.map((f) => URL.createObjectURL(f));
+    urlsRef.current = urls;
+    setPreviewUrls(urls);
+    return () => {
+      urlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+      urlsRef.current = [];
+    };
+  }, [files]);
 
   const handleFiles = useCallback((incoming) => {
     const valid = Array.from(incoming).filter((f) => f.type.startsWith('image/'));
@@ -82,15 +103,12 @@ function ImageUploadZone({ files, onChange, label = 'Room photos', max = 8 }) {
       </div>
       {files.length > 0 && (
         <div className="img-upload__previews">
-          {files.map((f, i) => {
-            const url = URL.createObjectURL(f);
-            return (
-              <div key={i} className="img-upload__thumb">
-                <img src={url} alt={f.name} onLoad={() => URL.revokeObjectURL(url)} />
-                <button type="button" className="img-upload__remove" title="Remove" onClick={(e) => { e.stopPropagation(); remove(i); }}>×</button>
-              </div>
-            );
-          })}
+          {files.map((f, i) => (
+            <div key={i} className="img-upload__thumb">
+              {previewUrls[i] && <img src={previewUrls[i]} alt={f.name} />}
+              <button type="button" className="img-upload__remove" title="Remove" onClick={(e) => { e.stopPropagation(); remove(i); }}>×</button>
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -101,6 +119,7 @@ function ImageUploadZone({ files, onChange, label = 'Room photos', max = 8 }) {
 export default function DashRooms() {
   const { rooms, setRooms, notify, refreshAll } = useData();
   const [q, setQ] = useState('');
+  const debouncedQ = useDebouncedValue(q);
   const [filter, setFilter] = useState('all');
   const [active, setActive] = useState(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -112,6 +131,22 @@ export default function DashRooms() {
   const [editForm, setEditForm] = useState(BLANK);
   const [editImages, setEditImages] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [detailRoom, setDetailRoom] = useState(null);
+
+  // Fetch single room details when modal opens (active is roomNumber)
+  useEffect(() => {
+    if (!active) {
+      setDetailRoom(null);
+      return;
+    }
+    let cancelled = false;
+    roomsApi.getByNumber(active).then(data => {
+      if (!cancelled) setDetailRoom(data.room || data);
+    }).catch(() => {
+      if (!cancelled) setDetailRoom(null);
+    });
+    return () => { cancelled = true; };
+  }, [active]);
 
   /* Build FormData for multipart upload (backend field: "images") */
   const buildFormData = (fields, imageFiles) => {
@@ -130,15 +165,15 @@ export default function DashRooms() {
   const byFloor = useMemo(() => {
     const filtered = rooms.filter((r) => {
       if (filter !== 'all' && r.roomStatus !== filter) return false;
-      if (!q) return true;
-      return `${r.roomNumber} ${r.roomType}`.toLowerCase().includes(q.toLowerCase());
+      if (!debouncedQ) return true;
+      return `${r.roomNumber} ${r.roomType}`.toLowerCase().includes(debouncedQ.toLowerCase());
     });
     const map = {};
     for (const r of filtered) (map[r.floor] ||= []).push(r);
     return Object.entries(map)
       .map(([floor, list]) => [Number(floor), list.sort((a, b) => a.roomNumber - b.roomNumber)])
       .sort((a, b) => b[0] - a[0]);
-  }, [rooms, filter, q]);
+  }, [rooms, filter, debouncedQ]);
 
   const room = active ? rooms.find((r) => r.roomNumber === active) : null;
 
@@ -147,7 +182,7 @@ export default function DashRooms() {
     return rooms.some((r) => String(r.roomNumber) === clean && String(r.roomNumber) !== String(exceptNo));
   };
 
-  const closeDetail = () => { setActive(null); setConfirmRemove(false); };
+  const closeDetail = () => { setActive(null); setDetailRoom(null); setConfirmRemove(false); };
 
   const canCreate = form.roomNumber && !noTaken(form.roomNumber);
 
@@ -199,7 +234,7 @@ export default function DashRooms() {
     try {
       await roomsApi.delete(id);
       refreshAll();
-      notify('Room retired.');
+      notify('Room deleted.');
       closeDetail();
     } catch (e) {
       notify(e.message, 'error');
@@ -207,27 +242,32 @@ export default function DashRooms() {
   };
 
   const setRoomStatus = async (id, status) => {
+    // Optimistically update the local detailRoom so the active color shows immediately
+    setDetailRoom(prev => prev ? { ...prev, roomStatus: status } : null);
     try {
       await roomsApi.updateStatus(id, status);
       refreshAll();
       notify(`Room marked ${status}.`);
     } catch (e) {
       notify(e.message, 'error');
+      // Revert on error
+      setDetailRoom(prev => prev ? { ...prev, roomStatus: prev.roomStatus } : null);
     }
   };
 
   return (
     <>
       <DashHeader title="Rooms" subtitle="Live status board across every floor of the property.">
-        <div className="rooms-head">
-          <div className="rooms-legend">
-            {FILTERS.slice(1).map((f) => (
-              <span className="rooms-legend__item" key={f.key}><span className={`rooms-dot rooms-dot--${f.key}`} />{f.label}</span>
-            ))}
-          </div>
-          <button className="btn btn--sm" onClick={() => setCreating(true)}><Icon name="plus" size={15} /> Add room</button>
-        </div>
+        <button className="btn btn--sm" onClick={() => setCreating(true)}><Icon name="plus" size={15} /> Add room</button>
       </DashHeader>
+
+      <div className="rooms-head" style={{ marginBottom: '1rem' }}>
+        <div className="rooms-legend">
+          {FILTERS.slice(1).map((f) => (
+            <span className="rooms-legend__item" key={f.key}><span className={`rooms-dot rooms-dot--${f.key}`} />{f.label}</span>
+          ))}
+        </div>
+      </div>
 
       <div className="dash-toolbar">
         <div className="dash-search">
@@ -272,42 +312,42 @@ export default function DashRooms() {
 
       {/* Room detail + status */}
       <Modal
-        open={!!room}
+        open={!!detailRoom}
         onClose={closeDetail}
-        title={room ? `Room ${room.roomNumber}` : ''}
-        subtitle={room ? `${room.roomType} · Floor ${room.floor}` : ''}
-        footer={room && (confirmRemove ? (
+        title={detailRoom ? `Room ${detailRoom.roomNumber}` : ''}
+        subtitle={detailRoom ? `${detailRoom.roomType} · Floor ${detailRoom.floor}` : ''}
+        footer={detailRoom && (confirmRemove ? (
           <>
-            <span className="room-remove__q">Retire room {room.roomNumber} from inventory?</span>
+            <span className="room-remove__q">Retire room {detailRoom.roomNumber} from inventory?</span>
             <button className="btn btn--outline" onClick={() => setConfirmRemove(false)}>Keep</button>
-            <button className="btn" onClick={() => removeRoom(room._id || room.id)}>Retire</button>
+            <button className="btn btn--danger" onClick={() => removeRoom(detailRoom._id || detailRoom.id)}>Delete</button>
           </>
         ) : (
           <>
-            <button className="btn btn--outline" onClick={() => setConfirmRemove(true)}><Icon name="trash" size={15} /> Retire</button>
-            <button className="btn" onClick={() => openEdit(room)}><Icon name="edit" size={15} /> Edit details</button>
+            <button className="btn btn--danger" onClick={() => setConfirmRemove(true)}><Icon name="trash" size={15} /> Delete</button>
+            <button className="btn" onClick={() => openEdit(detailRoom)}><Icon name="edit" size={15} /> Edit details</button>
           </>
         ))}
       >
-        {room && (
+        {detailRoom && (
           <>
             {/* Room image gallery */}
-            {room.images?.length > 0 && (
+            {detailRoom.images?.length > 0 && (
               <div className="room-modal__images">
-                {room.images.map((img, i) => (
-                  <img key={i} src={img.url} alt={`Room ${room.roomNumber}`} className="room-modal__img" />
+                {detailRoom.images.map((img, i) => (
+                  <img key={i} src={img.url} alt={`Room ${detailRoom.roomNumber}`} className="room-modal__img" loading="lazy" decoding="async" />
                 ))}
               </div>
             )}
             <div className="room-modal__meta">
-              <div><span className="room-modal__k">Rate</span><span className="room-modal__v">${room.roomPrice}<small>/night</small></span></div>
-              <div><span className="room-modal__k">Sleeps</span><span className="room-modal__v">{room.maxGuests} guests</span></div>
-              <div><span className="room-modal__k">Status</span><StatusBadge status={room.roomStatus} /></div>
+              <div><span className="room-modal__k">Rate</span><span className="room-modal__v">${detailRoom.roomPrice}<small>/night</small></span></div>
+              <div><span className="room-modal__k">Sleeps</span><span className="room-modal__v">{detailRoom.maxGuests} guests</span></div>
+              <div><span className="room-modal__k">Status</span><StatusBadge status={detailRoom.roomStatus} /></div>
             </div>
-            {room.description && <p className="room-modal__desc">{room.description}</p>}
-            {room.amenities?.length > 0 && (
+            {detailRoom.description && <p className="room-modal__desc">{detailRoom.description}</p>}
+            {detailRoom.amenities?.length > 0 && (
               <div className="room-modal__amens">
-                {room.amenities.map((a) => <span className="amen-chip amen-chip--on" key={a}><Icon name="check" size={12} />{a}</span>)}
+                {detailRoom.amenities.map((a) => <span className="amen-chip amen-chip--on" key={a}><Icon name="check" size={12} />{a}</span>)}
               </div>
             )}
             <p className="room-modal__label">Set room status</p>
@@ -315,8 +355,8 @@ export default function DashRooms() {
               {SET_STATES.map((s) => (
                 <button
                   key={s}
-                  className={`chip ${room.roomStatus === s ? 'chip--on' : ''}`}
-                  onClick={() => setRoomStatus(room._id || room.id, s)}
+                  className={`chip ${detailRoom.roomStatus === s ? 'chip--on' : ''}`}
+                  onClick={() => setRoomStatus(detailRoom._id || detailRoom.id, s)}
                 >
                   <span className={`rooms-dot rooms-dot--${s}`} />
                   {cap(s)}

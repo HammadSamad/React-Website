@@ -8,7 +8,7 @@ import { useData } from '../../context/DataContext.jsx';
 import { img } from '../../lib/images.js';
 export default function Profile() {
   const { user, updateProfile, updateProfilePicture } = useAuth();
-  const { notify } = useData();
+  const { notify, refreshAll } = useData();
   const navigate = useNavigate();
   const profile = user?.guestId && typeof user.guestId === 'object' ? user.guestId : null;
   const [form, setForm] = useState(() => ({
@@ -16,6 +16,7 @@ export default function Profile() {
     preferences: profile?.guestPreferences || '',
   }));
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState(user?.profileImage?.url || null);
   const [uploading, setUploading] = useState(false);
   const avatarInputRef = useRef(null);
@@ -43,13 +44,17 @@ export default function Profile() {
 
   const save = async (event) => {
     event.preventDefault();
+    if (saving) return;
+    setSaving(true);
     const authResult = await updateProfile({
       name: form.name, email: form.email, phone: form.phone,
       country: form.country, preferences: form.preferences.split(',').map((item) => item.trim()).filter(Boolean),
     });
+    setSaving(false);
     if (!authResult.ok) return notify(authResult.error, 'warn');
     notify('Your profile has been saved.');
     setSaved(true);
+    refreshAll();
     if (authResult.verificationRequired) navigate(`/verify-email?email=${encodeURIComponent(form.email)}`);
   };
 
@@ -69,7 +74,7 @@ export default function Profile() {
               : <span className="profile-avatar__initials">{initials}</span>
             }
             <span className="profile-avatar__overlay">
-              {uploading ? <Icon name="loader" size={18} /> : <Icon name="camera" size={18} />}
+              {uploading ? <Icon name="loader" size={18} className="profile-avatar__spinner" /> : <Icon name="camera" size={18} />}
             </span>
           </div>
           <div className="profile-avatar-info">
@@ -89,7 +94,7 @@ export default function Profile() {
           <label className="field"><span className="field-label">Country of residence</span><input className="input" value={form.country} onChange={set('country')} placeholder="Country" /></label>
         </div>
         <label className="field profile-form__prefs"><span className="field-label">Stay preferences <span className="field-optional">optional</span></span><input className="input" value={form.preferences} onChange={set('preferences')} placeholder="e.g. High floor, Feather-free pillows" /><small>Separate preferences with commas.</small></label>
-        <div className="profile-form__foot">{saved && <span className="profile-form__saved"><Icon name="circleCheck" size={16} /> Saved</span>}<button className="btn" type="submit"><Icon name="check" size={16} /> Save profile</button></div>
+        <div className="profile-form__foot">{saved && <span className="profile-form__saved"><Icon name="circleCheck" size={16} /> Saved</span>}<button className="btn" type="submit" disabled={saving}><Icon name={saving ? 'loader' : 'check'} size={16} /> {saving ? 'Saving…' : 'Save profile'}</button></div>
       </form></Reveal>
     </div></section>
   </div>;

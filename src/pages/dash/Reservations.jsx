@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import DashHeader from '../../components/dash/DashHeader.jsx';
 import StatusBadge from '../../components/dash/StatusBadge.jsx';
 import Modal from '../../components/common/Modal.jsx';
 import Icon from '../../components/common/Icon.jsx';
+import { SkeletonTable, Pagination } from '../../components/common/Skeleton.jsx';
 import { useData } from '../../context/DataContext.jsx';
 import { checkInOutApi, reservationsApi } from '../../lib/api.js';
+import { useDebouncedValue } from '../../lib/useDebounced.js';
 import { useToday } from '../../lib/useNow.js';
 import { nights, money, guestById } from '../../data/hotel.js';
 const TABS = [
@@ -27,16 +29,28 @@ const addDays = (iso, n) => {
   return `${y}-${m}-${day}`;
 };
 
+const PAGE_SIZE = 25;
+
 export default function Reservations() {
   const { reservations, setReservations, notify, guests, rooms, refreshAll } = useData();
   const today = useToday();
   const [q, setQ] = useState('');
+  const debouncedQ = useDebouncedValue(q);
   const [tab, setTab] = useState('all');
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ guestId: guests[0]?._id || guests[0]?.id || '', roomId: rooms[0]?._id || rooms[0]?.id || '', checkInDate: today, checkOutDate: addDays(today, 2), numberOfGuests: 2 });
   const [editing, setEditing] = useState(null);
   const [editForm, setEditForm] = useState({ roomId: '', checkInDate: today, checkOutDate: addDays(today, 2), numberOfGuests: 2 });
   const [confirmCancel, setConfirmCancel] = useState(null);
+  const [confirmDelete, setConfirmDelete] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    if (reservations.length > 0 || guests.length > 0 || rooms.length > 0) {
+      setLoading(false);
+    }
+  }, [reservations, guests, rooms]);
 
   const uniqueRooms = useMemo(() => {
     const map = new Map();
@@ -56,11 +70,18 @@ export default function Reservations() {
   const filtered = useMemo(() => {
     return reservations.filter((r) => {
       if (tab !== 'all' && (r.bookingStatus || r.status) !== tab) return false;
-      if (!q) return true;
+      if (!debouncedQ) return true;
       const hay = `${nameOf(r)} ${r.confirmationCode} ${r.roomId?.roomNumber || ''}`.toLowerCase();
-      return hay.includes(q.toLowerCase());
+      return hay.includes(debouncedQ.toLowerCase());
     });
-  }, [reservations, tab, q]);
+  }, [reservations, tab, debouncedQ]);
+
+  const paginatedFiltered = useMemo(() => {
+    const start = (page - 1) * PAGE_SIZE;
+    return filtered.slice(start, start + PAGE_SIZE);
+  }, [filtered, page]);
+
+  const totalPages = Math.ceil(filtered.length / PAGE_SIZE) || 1;
 
   const amountCalc = (roomId, checkIn, checkOut) => {
     const r = rooms.find(rm => (rm._id || rm.id) === roomId);
@@ -142,6 +163,17 @@ export default function Reservations() {
     }
   };
 
+  const deleteRes = async () => {
+    try {
+      await reservationsApi.delete(confirmDelete);
+      setConfirmDelete(null);
+      refreshAll();
+      notify('Reservation deleted');
+    } catch (e) {
+      notify(e.message, 'error');
+    }
+  };
+
   return (
     <>
       <DashHeader title="Reservations" subtitle="Manage arrivals, in-house guests, and departures.">
@@ -164,14 +196,17 @@ export default function Reservations() {
 
       <section className="panel panel--flush">
         <div className="dash-table-wrap">
-          <table className="dash-table">
-            <thead>
-              <tr>
-                <th>Guest</th><th>Code</th><th>Suite</th><th>Room</th><th>Stay</th><th className="num">Guests</th><th className="num">Amount</th><th>Status</th><th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((r) => (
+          {loading ? (
+            <SkeletonTable rows={6} columns={9} />
+          ) : (
+            <table className="dash-table">
+              <thead>
+                <tr>
+                  <th>Guest</th><th>Code</th><th>Suite</th><th>Room</th><th>Stay</th><th className="num">Guests</th><th className="num">Amount</th><th>Status</th><th></th>
+                </tr>
+              </thead>
+<tbody>
+              {paginatedFiltered.map((r) => (
                 <tr key={r._id || r.id}>
                   <td>
                     <div className="cell-user">
@@ -194,28 +229,41 @@ export default function Reservations() {
                   <td><StatusBadge status={r.bookingStatus || r.status} /></td>
                   <td>
                     <div className="row-actions">
-                      {['confirmed', 'pending'].includes(r.bookingStatus || r.status) && (
+                      {['confirmed'].includes(r.bookingStatus || r.status) && (
                         <button className="btn btn--sm" onClick={() => checkInGuest(r)}>Check in</button>
                       )}
                       {(r.bookingStatus || r.status) === 'checked-in' && (
                         <button className="btn btn--sm btn--outline" onClick={() => checkOutGuest(r)}>Check out</button>
                       )}
                       {!['checked-out', 'cancelled'].includes(r.bookingStatus || r.status) && (
-                        <button className="icon-btn" title="Edit reservation" onClick={() => openEdit(r)}><Icon name="edit" size={15} /></button>
+                        <button className="icon-btn" title="Edit reservation" aria-label="Edit reservation" onClick={() => openEdit(r)}><Icon name="edit" size={15} /></button>
                       )}
                       {!['checked-out', 'cancelled'].includes(r.bookingStatus || r.status) && (
-                        <button className="icon-btn icon-btn--danger" title="Cancel reservation" onClick={() => setConfirmCancel(r._id || r.id)}><Icon name="close" size={15} /></button>
+                        <button className="icon-btn icon-btn--danger" title="Cancel reservation" aria-label="Cancel reservation" onClick={() => setConfirmCancel(r._id || r.id)}><Icon name="close" size={15} /></button>
+                      )}
+                      {!['checked-in', 'checked-out'].includes(r.bookingStatus || r.status) && (
+                        <button className="icon-btn icon-btn--danger" title="Delete reservation" aria-label="Delete reservation" onClick={() => setConfirmDelete(r._id || r.id)}><Icon name="trash" size={15} /></button>
                       )}
                     </div>
                   </td>
                 </tr>
               ))}
+            {filtered.length === 0 && (
+              <tr><td colSpan={9} className="dash-empty"><Icon name="calendar" size={30} /><p>No reservations match your view.</p></td></tr>
+            )}
             </tbody>
           </table>
-          {filtered.length === 0 && (
-            <div className="dash-empty"><Icon name="calendar" size={30} /><p>No reservations match your view.</p></div>
           )}
         </div>
+        {totalPages > 1 && (
+          <Pagination
+            currentPage={page}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            pageSize={PAGE_SIZE}
+            aria-label="Reservations pagination"
+          />
+        )}
       </section>
 
       <Modal
@@ -284,7 +332,7 @@ export default function Reservations() {
         <div className="form-grid" style={{ marginTop: '1rem' }}>
           <label className="field">
             <span className="field-label">Arrival</span>
-            <input className="input" type="date" value={editForm.checkInDate}
+            <input className="input" type="date" min={today} value={editForm.checkInDate}
               onChange={(e) => setEditForm((f) => ({ ...f, checkInDate: e.target.value, checkOutDate: e.target.value >= f.checkOutDate ? addDays(e.target.value, 1) : f.checkOutDate }))} />
           </label>
           <label className="field">
@@ -312,6 +360,19 @@ export default function Reservations() {
         </>}
       >
         <p style={{ margin: 0, color: 'var(--ink-soft, #6b7280)', fontSize: '0.95rem' }}>Are you sure you want to cancel this reservation? Any checked-in guests must be checked out first.</p>
+      </Modal>
+
+      <Modal
+        open={!!confirmDelete}
+        onClose={() => setConfirmDelete(null)}
+        title="Delete reservation?"
+        subtitle="This will permanently remove the reservation. This action cannot be undone."
+        footer={<>
+          <button className="btn btn--outline" onClick={() => setConfirmDelete(null)}>Keep reservation</button>
+          <button className="btn btn--danger" onClick={deleteRes}><Icon name="trash" size={15} /> Delete reservation</button>
+        </>}
+      >
+        <p style={{ margin: 0, color: 'var(--ink-soft, #6b7280)', fontSize: '0.95rem' }}>Are you sure you want to permanently delete this reservation? This cannot be undone.</p>
       </Modal>
     </>
   );

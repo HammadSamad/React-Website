@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { roleLabels } from '../data/hotel.js';
 import { api, apiForm } from '../lib/api.js';
 
@@ -40,47 +40,47 @@ export function AuthProvider({ children }) {
     return () => { active = false; };
   }, []);
 
-  const startSession = (account) => {
+  const startSession = useCallback((account) => {
     const nextUser = { ...account, name: account.name || account.username, roleLabel: roleLabels[account.role] || 'Guest', profileImage: account.profileImage };
     setSession({ user: nextUser });
     api('/users/me').then((fullUser) => {
       setSession({ user: { ...fullUser, id: fullUser.id || fullUser._id, name: fullUser.username, roleLabel: roleLabels[fullUser.role] || 'Guest', profileImage: fullUser.profileImage } });
     }).catch(() => {});
     return nextUser;
-  };
+  }, []);
 
   // Demo staff accounts accept any password; registered accounts check theirs.
-  async function login(email, password) {
+  const login = useCallback(async (email, password) => {
     try {
       const result = await api('/auth/login', { method: 'POST', body: { email, password } });
       return { ok: true, user: startSession(result.user) };
     } catch (error) { return { ok: false, error: error.message, code: error.code }; }
-  }
+  }, [startSession]);
 
   // Create a new guest account, then sign in.
-  async function signup({ name, email, password, phone }) {
+  const signup = useCallback(async ({ name, email, password, phone }) => {
     try { return { ok: true, ...(await api('/auth/register', { method: 'POST', body: { username: name, email, password, phone } })) }; }
-    catch (error) { return { ok: false, error: error.message }; }
-  }
+    catch (error) { return { ok: false, error: error.message, code: error.status || 500 }; }
+  }, []);
 
-  async function logout() {
+  const logout = useCallback(async () => {
     try { await api('/auth/logout', { method: 'POST' }); } catch { /* the local session must still end */ }
     setSession(null);
-  }
+  }, []);
 
   // Keep the active session and a locally-created account in sync. Demo users
   // are session-only, which matches the rest of this frontend demo.
-  async function updateProfile(patch) {
+  const updateProfile = useCallback(async (patch) => {
     try {
       const result = await api('/users/profile', { method: 'PUT', body: { username: patch.name, email: patch.email, phone: patch.phone, address: patch.address, city: patch.city, country: patch.country, preferences: patch.preferences?.join(', ') } });
       const next = { ...user, ...result.user, name: result.user.username, roleLabel: user.roleLabel, profileImage: result.user.profileImage ?? user.profileImage };
       setSession((current) => ({ ...current, user: next }));
       return { ok: true, user: next, verificationRequired: result.verificationRequired };
     } catch (error) { return { ok: false, error: error.message }; }
-  }
+  }, [user]);
 
   // Upload a new profile picture (multipart/form-data, field: profileImage)
-  async function updateProfilePicture(file) {
+  const updateProfilePicture = useCallback(async (file) => {
     try {
       const fd = new FormData();
       fd.append('profileImage', file);
@@ -89,10 +89,15 @@ export function AuthProvider({ children }) {
       setSession((current) => ({ ...current, user: next }));
       return { ok: true, profileImage: result.user.profileImage };
     } catch (error) { return { ok: false, error: error.message }; }
-  }
+  }, [user]);
+
+  const value = useMemo(
+    () => ({ user, login, signup, logout, updateProfile, updateProfilePicture, isAuthed: !!user }),
+    [user, login, signup, logout, updateProfile, updateProfilePicture]
+  );
 
   return (
-    <AuthContext.Provider value={{ user, login, signup, logout, updateProfile, updateProfilePicture, isAuthed: !!user }}>
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import DashHeader from '../../components/dash/DashHeader.jsx';
+import Modal from '../../components/common/Modal.jsx';
 import Icon from '../../components/common/Icon.jsx';
 import { useData } from '../../context/DataContext.jsx';
 import { roleLabels } from '../../data/hotel.js';
@@ -19,15 +20,20 @@ function timeAgo(value) {
 export default function Notifications() {
   const { notifications, markNotificationRead, markAllNotificationsRead, clearNotifications } = useData();
   const [filter, setFilter] = useState('all');
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const staffNotifications = useMemo(() => notifications.filter((n) => n.audience === 'staff' || !n.audience), [notifications]);
-  const shown = staffNotifications.filter((n) => filter === 'all' || (filter === 'unread' ? !(n.isRead ?? n.read) : (n.notificationType || n.kind) === filter));
-  const unread = staffNotifications.filter((n) => !(n.isRead ?? n.read)).length;
-  const types = [...new Set(staffNotifications.map((n) => n.notificationType || n.kind))];
+  const shown = useMemo(
+    () => staffNotifications.filter((n) => filter === 'all' || (filter === 'unread' ? !(n.isRead ?? n.read) : (n.notificationType || n.kind) === filter)),
+    [staffNotifications, filter]
+  );
+  const unread = useMemo(() => staffNotifications.filter((n) => !(n.isRead ?? n.read)).length, [staffNotifications]);
+  const types = useMemo(() => [...new Set(staffNotifications.map((n) => n.notificationType || n.kind))], [staffNotifications]);
 
   return (
     <>
       <DashHeader title="Notifications" subtitle="Your team updates, assignments, and announcements.">
-        {staffNotifications.length > 0 && <button className="btn btn--outline btn--sm" onClick={() => clearNotifications('staff')}><Icon name="trash" size={15} /> Clear all</button>}
+        {staffNotifications.length > 0 && <button className="btn btn--outline btn--sm" onClick={() => setConfirmClear(true)}><Icon name="trash" size={15} /> Clear all</button>}
         {unread > 0 && <button className="btn btn--sm" onClick={() => markAllNotificationsRead('staff')}><Icon name="check" size={15} /> Mark all read</button>}
       </DashHeader>
 
@@ -49,6 +55,27 @@ export default function Notifications() {
           </button>
         ))}
       </section>
+
+      <Modal
+        open={confirmClear}
+        onClose={() => setConfirmClear(false)}
+        title="Clear all notifications?"
+        subtitle="This permanently deletes your notification history."
+        footer={<>
+          <button className="btn btn--outline" onClick={() => setConfirmClear(false)} disabled={clearing}>Cancel</button>
+          <button className="btn btn--danger" disabled={clearing} onClick={async () => {
+            setClearing(true);
+            try {
+              await clearNotifications('staff');
+              setConfirmClear(false);
+            } finally {
+              setClearing(false);
+            }
+          }}><Icon name={clearing ? 'loader' : 'trash'} size={15} /> {clearing ? 'Clearing…' : 'Clear all'}</button>
+        </>}
+      >
+        <p style={{ margin: 0, color: 'var(--ink-soft, #6b7280)', fontSize: '0.95rem' }}>This action cannot be undone. New notifications will keep arriving after this is cleared.</p>
+      </Modal>
     </>
   );
 }

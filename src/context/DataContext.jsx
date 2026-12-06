@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, useState, useCallback, useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
 import { useAuth } from './AuthContext.jsx';
+import { useToastApi } from './ToastContext.jsx';
 import {
   analytics,
   serviceTypeById,
@@ -14,10 +15,12 @@ import {
   staffApi,
   servicesApi,
   feedbackApi,
+  contactApi,
   housekeepingApi,
   maintenanceApi,
   notificationsApi,
   invoicesApi,
+  paymentsApi,
   myBillingApi,
   settingsApi,
 } from '../lib/api.js';
@@ -47,7 +50,19 @@ const toTs = (value) => {
   if (value) { const ms = new Date(value).getTime(); if (!Number.isNaN(ms)) return ms; }
   return Date.now();
 };
-const normalizeNotifications = (list) => (list || []).map((n) => ({ ...n, ts: toTs(n.notificationDate || n.date || n.createdAt || n.ts) }));
+// Derive the audience so staff and guest notifications are never mixed. The
+// backend stores the target role on role-broadcasts (n.role); individually
+// addressed notifications carry an (optionally populated) n.userId.role. Any
+// notification we cannot prove is for a guest is staff-facing.
+const STAFF_ROLE_SET = { admin: 1, manager: 1, receptionist: 1, housekeeping: 1, maintenance: 1 };
+const audienceOf = (n) => {
+  const role = n.role || n.userId?.role || n.userRole || n.audience;
+  if (role === 'guest') return 'guest';
+  if (STAFF_ROLE_SET[role]) return 'staff';
+  if (typeof role === 'string' && role.startsWith('guest:')) return role;
+  return 'staff';
+};
+const normalizeNotifications = (list) => (list || []).map((n) => ({ ...n, audience: n.audience || audienceOf(n), ts: toTs(n.notificationDate || n.date || n.createdAt || n.ts) }));
 
 const DataContext = createContext(null);
 
@@ -60,12 +75,14 @@ export function DataProvider({ children }) {
   const [guests, setGuests] = useState([]);
   const [staff, setStaff] = useState([]);
   const [invoices, setInvoices] = useState([]);
+  const [payments, setPayments] = useState([]);
   const [housekeeping, setHousekeeping] = useState([]);
   const [maintenance, setMaintenance] = useState([]);
   const [feedback, setFeedback] = useState([]);
+  const [contacts, setContacts] = useState([]);
   const [services, setServices] = useState([]);
   const [notifications, setNotifications] = useState([]);
-  const [toast, setToast] = useState(null);
+  const [loadErrors, setLoadErrors] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -74,46 +91,48 @@ export function DataProvider({ children }) {
     const isStaffList = role && ['admin', 'manager', 'receptionist'].includes(role);
     const isAdminManager = role && ['admin', 'manager'].includes(role);
     const isHousekeepingScope = role && ['admin', 'manager', 'receptionist', 'housekeeping', 'maintenance'].includes(role);
-    const isMaintenanceScope = role && ['admin', 'manager', 'receptionist', 'maintenance', 'guest'].includes(role);
+    // The maintenance feed is governed by the housekeeping module on the server
+    // (authorizeModule("housekeeping")) and the Housekeeping page shows a
+    // maintenance tab, so housekeeping staff must load it too.
+    const isMaintenanceScope = role && ['admin', 'manager', 'receptionist', 'housekeeping', 'maintenance', 'guest'].includes(role);
     const isReservationScope = role && ['admin', 'manager', 'receptionist', 'guest'].includes(role);
     const isFeedbackScope = role && ['admin', 'manager', 'receptionist', 'housekeeping', 'maintenance'].includes(role);
+    const isContactScope = role && ['admin', 'manager'].includes(role);
     const guestWithId = role === 'guest' && user.guestId;
     const loadAll = async () => {
       const settle = (p) => p.then((d) => ({ ok: true, data: d })).catch(() => ({ ok: false, data: null }));
-      const noop = () => Promise.resolve({ ok: false, data: null });
-      const [
-        roomsResult,
-        reservationsResult,
-        guestsResult,
-        staffResult,
-        invoicesResult,
-        housekeepingResult,
-        maintenanceResult,
-        feedbackResult,
-        servicesResult,
-        notificationsResult,
-      ] = await Promise.all([
-        settle(roomsApi.list()),
-        isReservationScope ? settle(reservationsApi.list()) : noop(),
-        isStaffList ? settle(guestsApi.list()) : noop(),
-        isAdminManager ? settle(staffApi.list()) : noop(),
-        guestWithId ? settle(myBillingApi.invoices()) : (isStaffList ? settle(invoicesApi.list()) : noop()),
-        isHousekeepingScope ? settle(housekeepingApi.list()) : noop(),
-        isMaintenanceScope ? settle(maintenanceApi.list()) : noop(),
-        isFeedbackScope ? settle(feedbackApi.list()) : noop(),
-        role ? settle(servicesApi.list()) : noop(),
-        role ? settle(notificationsApi.list()) : noop(),
-      ]);
+const noop = () => Promise.resolve({ ok: true, skipped: true, data: [] });
+      const jobs = [
+        ['rooms', settle(roomsApi.list())],
+        ['reservations', isReservationScope ? settle(reservationsApi.list()) : noop()],
+        ['guests', isStaffList ? settle(guestsApi.list()) : noop()],
+        ['staff', isAdminManager ? settle(staffApi.list()) : noop()],
+        ['invoices', guestWithId ? settle(myBillingApi.invoices()) : (isStaffList ? settle(invoicesApi.list()) : noop())],
+        ['payments', guestWithId ? settle(myBillingApi.payments()) : (isStaffList ? settle(paymentsApi.list()) : noop())],
+        ['housekeeping', isHousekeepingScope ? settle(housekeepingApi.list()) : noop()],
+        ['maintenance', isMaintenanceScope ? settle(maintenanceApi.list()) : noop()],
+        ['feedback', isFeedbackScope ? settle(feedbackApi.list()) : noop()],
+        ['contacts', isContactScope ? settle(contactApi.list()) : noop()],
+        ['services', role ? settle(servicesApi.list()) : noop()],
+        ['notifications', role ? settle(notificationsApi.list()) : noop()],
+      ];
+      const results = await Promise.all(jobs.map(([, p]) => p));
 
       if (active) {
+        const failed = [];
+        jobs.forEach(([key], i) => { if (!results[i].ok && !results[i].skipped) failed.push(key); });
+        if (failed.length) setLoadErrors(failed);
+        const [roomsResult, reservationsResult, guestsResult, staffResult, invoicesResult, paymentsResult, housekeepingResult, maintenanceResult, feedbackResult, contactsResult, servicesResult, notificationsResult] = results;
         if (roomsResult.ok) setRooms(roomsResult.data);
         if (reservationsResult.ok) setReservations(reservationsResult.data);
         if (guestsResult.ok) setGuests(guestsResult.data);
         if (staffResult.ok) setStaff(staffResult.data);
         if (invoicesResult.ok) setInvoices(invoicesResult.data);
+        if (paymentsResult.ok) setPayments(paymentsResult.data);
         if (housekeepingResult.ok) setHousekeeping(housekeepingResult.data);
         if (maintenanceResult.ok) setMaintenance(maintenanceResult.data);
         if (feedbackResult.ok) setFeedback(feedbackResult.data);
+        if (contactsResult.ok) setContacts(contactsResult.data);
         if (servicesResult.ok) setServices(servicesResult.data);
         if (notificationsResult.ok) setNotifications(normalizeNotifications(notificationsResult.data));
         setLoading(false);
@@ -129,6 +148,8 @@ export function DataProvider({ children }) {
     checkInTime: '15:00',
     checkOutTime: '12:00',
     rates: {},
+    refundOnCancellation: true,
+    freeCancellationHours: 48,
     policies: {
       cancellation: 'Free cancellation up to 48 hours before arrival.',
       pets: 'Assistance animals welcome; other pets by arrangement.',
@@ -206,10 +227,21 @@ export function DataProvider({ children }) {
       refreshAll();
       notify('A new reservation just came in.', 'warn');
     });
+    socket.on('payment:created', (payment) => {
+      refreshAll();
+      notify('A new payment was recorded.', 'success');
+    });
+    socket.on('contact:created', () => {
+      if (contactApi) {
+        contactApi.list().then((list) => { if (Array.isArray(list)) setContacts(list); }).catch(() => {});
+      }
+    });
     return () => {
       socket.off('room:status-changed');
       socket.off('notification');
       socket.off('reservation:created');
+      socket.off('payment:created');
+      socket.off('contact:created');
     };
   }, []);
 
@@ -219,9 +251,10 @@ export function DataProvider({ children }) {
   const userRef = useRef(user);
   useEffect(() => { userRef.current = user; }, [user]);
 
-  const refreshAll = useCallback(async () => {
+  const refreshAll = useCallback(async (modules = null) => {
+    const shouldRefresh = (module) => !modules || modules.includes(module);
     const settle = (p) => p.then((d) => ({ ok: true, data: d })).catch(() => ({ ok: false, data: null }));
-    const noop = () => Promise.resolve({ ok: false, data: null });
+    const noop = () => Promise.resolve({ ok: true, skipped: true, data: [] });
     const { role, guestId } = userRef.current || {};
     const isStaffList = role && ['admin', 'manager', 'receptionist'].includes(role);
     const isAdminManager = role && ['admin', 'manager'].includes(role);
@@ -229,35 +262,45 @@ export function DataProvider({ children }) {
     const isMaintenanceScope = role && ['admin', 'manager', 'receptionist', 'maintenance', 'guest'].includes(role);
     const isReservationScope = role && ['admin', 'manager', 'receptionist', 'guest'].includes(role);
     const isFeedbackScope = role && ['admin', 'manager', 'receptionist', 'housekeeping', 'maintenance'].includes(role);
-    const [roomsResult, reservationsResult, guestsResult, staffResult, invoicesResult, housekeepingResult, maintenanceResult, feedbackResult, servicesResult, notificationsResult] = await Promise.all([
-      settle(roomsApi.list()),
-      isReservationScope ? settle(reservationsApi.list()) : noop(),
-      isStaffList ? settle(guestsApi.list()) : noop(),
-      isAdminManager ? settle(staffApi.list()) : noop(),
-      role === 'guest' && guestId ? settle(myBillingApi.invoices()) : (isStaffList ? settle(invoicesApi.list()) : noop()),
-      isHousekeepingScope ? settle(housekeepingApi.list()) : noop(),
-      isMaintenanceScope ? settle(maintenanceApi.list()) : noop(),
-      isFeedbackScope ? settle(feedbackApi.list()) : noop(),
-      role ? settle(servicesApi.list()) : noop(),
-      role ? settle(notificationsApi.list()) : noop(),
+    const isContactScope = role && ['admin', 'manager'].includes(role);
+
+    const results = await Promise.all([
+      shouldRefresh('rooms') ? settle(roomsApi.list()) : noop(),
+      shouldRefresh('reservations') && isReservationScope ? settle(reservationsApi.list()) : noop(),
+      shouldRefresh('guests') && isStaffList ? settle(guestsApi.list()) : noop(),
+      shouldRefresh('staff') && isAdminManager ? settle(staffApi.list()) : noop(),
+      shouldRefresh('invoices') ? (role === 'guest' && guestId ? settle(myBillingApi.invoices()) : (isStaffList ? settle(invoicesApi.list()) : noop())) : noop(),
+      shouldRefresh('payments') ? (role === 'guest' && guestId ? settle(myBillingApi.payments()) : (isStaffList ? settle(paymentsApi.list()) : noop())) : noop(),
+      shouldRefresh('housekeeping') && isHousekeepingScope ? settle(housekeepingApi.list()) : noop(),
+      shouldRefresh('maintenance') && isMaintenanceScope ? settle(maintenanceApi.list()) : noop(),
+      shouldRefresh('feedback') && isFeedbackScope ? settle(feedbackApi.list()) : noop(),
+      shouldRefresh('contacts') && isContactScope ? settle(contactApi.list()) : noop(),
+      shouldRefresh('services') && role ? settle(servicesApi.list()) : noop(),
+      shouldRefresh('notifications') && role ? settle(notificationsApi.list()) : noop(),
     ]);
-    if (roomsResult.ok) setRooms(roomsResult.data);
-    if (reservationsResult.ok) setReservations(reservationsResult.data);
-    if (guestsResult.ok) setGuests(guestsResult.data);
-    if (staffResult.ok) setStaff(staffResult.data);
-    if (invoicesResult.ok) setInvoices(invoicesResult.data);
-    if (housekeepingResult.ok) setHousekeeping(housekeepingResult.data);
-    if (maintenanceResult.ok) setMaintenance(maintenanceResult.data);
-    if (feedbackResult.ok) setFeedback(feedbackResult.data);
-    if (servicesResult.ok) setServices(servicesResult.data);
-    if (notificationsResult.ok) setNotifications(normalizeNotifications(notificationsResult.data));
+
+    const keys = ['rooms', 'reservations', 'guests', 'staff', 'invoices', 'payments', 'housekeeping', 'maintenance', 'feedback', 'contacts', 'services', 'notifications'];
+    const failed = [];
+    keys.forEach((key, i) => { if (!results[i].ok && !results[i].skipped) failed.push(key); });
+    if (failed.length) setLoadErrors(failed);
+
+    if (results[0].ok) setRooms(results[0].data);
+    if (results[1].ok) setReservations(results[1].data);
+    if (results[2].ok) setGuests(results[2].data);
+    if (results[3].ok) setStaff(results[3].data);
+    if (results[4].ok) setInvoices(results[4].data);
+    if (results[5].ok) setPayments(results[5].data);
+    if (results[6].ok) setHousekeeping(results[6].data);
+    if (results[7].ok) setMaintenance(results[7].data);
+    if (results[8].ok) setFeedback(results[8].data);
+    if (results[9].ok) setContacts(results[9].data);
+    if (results[10].ok) setServices(results[10].data);
+    if (results[11].ok) setNotifications(normalizeNotifications(results[11].data));
   }, []);
 
-  const notify = useCallback((message, kind = 'success') => {
-    setToast({ message, kind, id: Date.now() });
-    window.clearTimeout(notify._t);
-    notify._t = window.setTimeout(() => setToast(null), 3200);
-  }, []);
+  const { notify } = useToastApi();
+
+  const clearLoadErrors = useCallback(() => setLoadErrors([]), []);
 
   const pushNotification = useCallback((n) => {
     setNotifications((list) => [
@@ -583,8 +626,8 @@ export function DataProvider({ children }) {
 
   const value = useMemo(
     () => ({
-      rooms, reservations, guests, staff, invoices, housekeeping, maintenance, feedback, services, notifications,
-      analytics, settings, rolePolicies, toast, loading, refreshAll,
+rooms, reservations, guests, staff, invoices, payments, housekeeping, maintenance, feedback, contacts, services, notifications,
+      analytics, settings, rolePolicies, loadErrors, loading, refreshAll, clearLoadErrors,
       setRooms, setRoomStatus,
       setReservations, cancelReservation,
       addGuest, updateGuest, toggleVip, addStaff, updateStaff, toggleStaffStatus,
@@ -594,7 +637,7 @@ export function DataProvider({ children }) {
       markInvoicePaid, addInvoice, updateSettings, updateRolePolicies, notify,
       pushNotification, markNotificationRead, markAllNotificationsRead, clearNotifications,
     }),
-    [rooms, reservations, guests, staff, invoices, housekeeping, maintenance, feedback, services, notifications, settings, rolePolicies, toast, loading, refreshAll,
+    [rooms, reservations, guests, staff, invoices, payments, housekeeping, maintenance, feedback, contacts, services, notifications, settings, rolePolicies, loadErrors, loading, refreshAll, clearLoadErrors,
      setRooms, setRoomStatus,
      setReservations, cancelReservation, addGuest, updateGuest, toggleVip,
      addStaff, updateStaff, toggleStaffStatus, setTaskStatus, addTask, updateTask, addMaintenance, setMaintenanceStatus,

@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Icon from '../common/Icon.jsx';
+import SmartImage from '../common/SmartImage.jsx';
 
 const STATUS_LABEL = {
   available: 'Available',
@@ -15,21 +17,22 @@ export default function RoomCard({ room, bookHref }) {
   const amens = room.amenities || [];
   const visibleAmens = amens.slice(0, 5);
   const moreAmens = amens.length - visibleAmens.length;
+  const [broken, setBroken] = useState(false);
+  useEffect(() => { setBroken(false); }, [heroImage]);
 
   return (
     <article className="room-card">
       <Link to={`/rooms/${room._id || room.id}`} className="room-card__link">
         <div className="room-card__media">
-          {heroImage ? (
-            <div className="smart-img img-zoom" data-loaded="true">
-              <img src={heroImage} alt={`${room.roomType} ${room.roomNumber}`} />
-            </div>
-          ) : (
-            <div className="room-card__media--fallback">
-              <Icon name="bed" size={42} />
-              <span>{room.roomType}</span>
-            </div>
-          )}
+          <SmartImage
+            src={heroImage}
+            alt={`${room.roomType} ${room.roomNumber}`}
+            ratio="4 / 3"
+            label={room.roomType}
+            onError={() => setBroken(true)}
+            widths={[400, 600, 800, 1000]}
+            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+          />
           <span className="room-card__idx index-num">{room.roomNumber}</span>
           <span className={`room-card__status room-card__status--${room.roomStatus || 'unknown'}`}>
             {statusLabel}

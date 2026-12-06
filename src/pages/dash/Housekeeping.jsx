@@ -23,13 +23,15 @@ function Prio({ level }) {
 }
 
 export default function Housekeeping() {
-  const { housekeeping, setHousekeeping, maintenance, setMaintenance, rooms, staff, notify, refreshAll } = useData();
+  const { housekeeping, maintenance, rooms, staff, notify, refreshAll } = useData();
   const [view, setView] = useState('tasks');
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState(BLANK_MAINT);
   const [addingTask, setAddingTask] = useState(false);
   const [taskForm, setTaskForm] = useState(BLANK_TASK);
   const [floor, setFloor] = useState('all');
+  const [confirmDeleteTask, setConfirmDeleteTask] = useState(null);
+  const [confirmDeleteMaint, setConfirmDeleteMaint] = useState(null);
 
   const roomMap = useMemo(() => Object.fromEntries(rooms.map((r) => [r._id || r.id, r.roomNumber])), [rooms]);
   const floorMap = useMemo(() => Object.fromEntries(rooms.map((r) => [r._id || r.id, r.floor])), [rooms]);
@@ -52,7 +54,7 @@ export default function Housekeeping() {
     return g;
   }, [maintenance]);
 
-  const canAddMaint = form.roomId && form.issueTitle.trim();
+  const canAddMaint = form.roomId && form.issueTitle.trim() && form.issueDescription.trim() && form.staffId;
   const submitMaint = async () => {
     if (!canAddMaint) return;
     try {
@@ -95,7 +97,31 @@ export default function Housekeeping() {
   };
 
   const updateMaintStatus = (id, status) => {
-    maintenanceApi.update(id, { maintenanceStatus: status }).then(() => refreshAll()).catch(() => {});
+    maintenanceApi.update(id, { maintenanceStatus: status }).then(() => refreshAll()).catch((e) => notify(e.message || 'That update failed.', 'error'));
+  };
+
+  const deleteTask = async () => {
+    if (!confirmDeleteTask) return;
+    try {
+      await housekeepingApi.delete(confirmDeleteTask._id || confirmDeleteTask.id);
+      setConfirmDeleteTask(null);
+      refreshAll();
+      notify('Housekeeping task deleted');
+    } catch (e) {
+      notify(e.message, 'error');
+    }
+  };
+
+  const deleteMaint = async () => {
+    if (!confirmDeleteMaint) return;
+    try {
+      await maintenanceApi.delete(confirmDeleteMaint._id || confirmDeleteMaint.id);
+      setConfirmDeleteMaint(null);
+      refreshAll();
+      notify('Maintenance request deleted');
+    } catch (e) {
+      notify(e.message, 'error');
+    }
   };
 
   return (
@@ -140,17 +166,18 @@ export default function Housekeeping() {
                     <div className="hk-card__task">{t.taskType}</div>
                     {t.notes && <div className="hk-card__note">{t.notes}</div>}
                     <div className="hk-card__foot">
-                      <select className="select select--dark hk-assign" value={t.staffId?._id || t.staffId || ''} onChange={(e) => { const tid = t._id || t.id; housekeepingApi.update(tid, { staffId: e.target.value || null }).then(() => refreshAll()).catch(() => {}); }} aria-label="Assign task">
+                      <select className="select select--dark hk-assign" value={t.staffId?._id || t.staffId || ''} onChange={(e) => { const tid = t._id || t.id; housekeepingApi.update(tid, { staffId: e.target.value || null }).then(() => refreshAll()).catch((e) => notify(e.message || 'That update failed.', 'error')); }} aria-label="Assign task">
                         <option value="">Unassigned</option>
-                        {assignable.map((s) => <option key={s._id || s.id} value={s._id || s.id}>{s.staffName || s.name}</option>)}
+                        {assignable.filter((s) => s.staffRole === 'housekeeping').map((s) => <option key={s._id || s.id} value={s._id || s.id}>{s.staffName || s.name}</option>)}
                       </select>
                       <div className="hk-card__actions">
-                        {t.taskStatus === 'pending' && <button className="btn btn--sm" onClick={() => { const tid = t._id || t.id; housekeepingApi.updateStatus(tid, 'in-progress').then(() => refreshAll()).catch(() => {}); }}>Start</button>}
+                        {t.taskStatus === 'pending' && <button className="btn btn--sm" onClick={() => { const tid = t._id || t.id; housekeepingApi.updateStatus(tid, 'in-progress').then(() => refreshAll()).catch((e) => notify(e.message || 'That update failed.', 'error')); }}>Start</button>}
                         {t.taskStatus === 'in-progress' && <>
-                          <button className="btn btn--sm btn--ghost" onClick={() => { const tid = t._id || t.id; housekeepingApi.updateStatus(tid, 'pending').then(() => refreshAll()).catch(() => {}); }}>Hold</button>
-                          <button className="btn btn--sm" onClick={() => { const tid = t._id || t.id; housekeepingApi.updateStatus(tid, 'completed').then(() => refreshAll()).catch(() => {}); }}>Complete</button>
+                          <button className="btn btn--sm btn--ghost" onClick={() => { const tid = t._id || t.id; housekeepingApi.updateStatus(tid, 'pending').then(() => refreshAll()).catch((e) => notify(e.message || 'That update failed.', 'error')); }}>Hold</button>
+                          <button className="btn btn--sm" onClick={() => { const tid = t._id || t.id; housekeepingApi.updateStatus(tid, 'completed').then(() => refreshAll()).catch((e) => notify(e.message || 'That update failed.', 'error')); }}>Complete</button>
                         </>}
-                        {t.taskStatus === 'completed' && <button className="btn btn--sm btn--ghost" onClick={() => { const tid = t._id || t.id; housekeepingApi.updateStatus(tid, 'pending').then(() => refreshAll()).catch(() => {}); }}>Reopen</button>}
+                        {t.taskStatus === 'completed' && <button className="btn btn--sm btn--ghost" onClick={() => { const tid = t._id || t.id; housekeepingApi.updateStatus(tid, 'pending').then(() => refreshAll()).catch((e) => notify(e.message || 'That update failed.', 'error')); }}>Reopen</button>}
+                        <button className="icon-btn icon-btn--danger" title="Delete task" aria-label="Delete task" onClick={() => setConfirmDeleteTask(t)}><Icon name="trash" size={14} /></button>
                       </div>
                     </div>
                   </article>
@@ -182,6 +209,7 @@ export default function Housekeeping() {
                         {m.maintenanceStatus === 'pending' && <button className="btn btn--sm" onClick={() => updateMaintStatus(m._id || m.id, 'in-progress')}>Start</button>}
                         {m.maintenanceStatus === 'in-progress' && <button className="btn btn--sm" onClick={() => updateMaintStatus(m._id || m.id, 'completed')}>Resolve</button>}
                         {m.maintenanceStatus === 'completed' && <button className="btn btn--sm btn--ghost" onClick={() => updateMaintStatus(m._id || m.id, 'pending')}>Reopen</button>}
+                        <button className="icon-btn icon-btn--danger" title="Delete request" aria-label="Delete request" onClick={() => setConfirmDeleteMaint(m)}><Icon name="trash" size={15} /></button>
                       </div>
                     </td>
                   </tr>
@@ -216,8 +244,8 @@ export default function Housekeeping() {
         </div>
         <label className="field" style={{ marginTop: '1rem' }}><span className="field-label">Issue title *</span>
           <input className="input" value={form.issueTitle} onChange={(e) => setForm((f) => ({ ...f, issueTitle: e.target.value }))} placeholder="e.g. Thermostat unresponsive" /></label>
-        <label className="field" style={{ marginTop: '1rem' }}><span className="field-label">Description</span>
-          <textarea className="textarea" rows={3} value={form.issueDescription} onChange={(e) => setForm((f) => ({ ...f, issueDescription: e.target.value }))} placeholder="Describe the problem…" /></label>
+<label className="field" style={{ marginTop: '1rem' }}><span className="field-label">Description *</span>
+              <textarea className="textarea" rows={3} value={form.issueDescription} onChange={(e) => setForm((f) => ({ ...f, issueDescription: e.target.value }))} placeholder="Describe the problem…" required /></label>
         <label className="field" style={{ marginTop: '1rem' }}><span className="field-label">Assign to</span>
           <select className="select" value={form.staffId} onChange={(e) => setForm((f) => ({ ...f, staffId: e.target.value }))}>
             <option value="">Unassigned</option>
@@ -255,6 +283,36 @@ export default function Housekeeping() {
           <label className="field"><span className="field-label">Notes <span className="field-optional">optional</span></span>
             <input className="input" value={taskForm.notes} onChange={(e) => setTaskForm((f) => ({ ...f, notes: e.target.value }))} placeholder="Any specifics…" /></label>
         </div>
+      </Modal>
+
+      <Modal
+        open={!!confirmDeleteTask}
+        onClose={() => setConfirmDeleteTask(null)}
+        title="Delete housekeeping task?"
+        subtitle="This permanently removes the task record."
+        footer={<>
+          <button className="btn btn--outline" onClick={() => setConfirmDeleteTask(null)}>Keep task</button>
+          <button className="btn btn--danger" onClick={deleteTask}><Icon name="trash" size={15} /> Delete task</button>
+        </>}
+      >
+        <p style={{ margin: 0, color: 'var(--ink-soft, #6b7280)', fontSize: '0.95rem' }}>
+          Are you sure you want to delete this task? {confirmDeleteTask?.taskType ? `“${confirmDeleteTask.taskType}”` : ''}
+        </p>
+      </Modal>
+
+      <Modal
+        open={!!confirmDeleteMaint}
+        onClose={() => setConfirmDeleteMaint(null)}
+        title="Delete maintenance request?"
+        subtitle="This permanently removes the request record."
+        footer={<>
+          <button className="btn btn--outline" onClick={() => setConfirmDeleteMaint(null)}>Keep request</button>
+          <button className="btn btn--danger" onClick={deleteMaint}><Icon name="trash" size={15} /> Delete request</button>
+        </>}
+      >
+        <p style={{ margin: 0, color: 'var(--ink-soft, #6b7280)', fontSize: '0.95rem' }}>
+          Are you sure you want to delete this request? {confirmDeleteMaint?.issueTitle ? `“${confirmDeleteMaint.issueTitle}”` : ''}
+        </p>
       </Modal>
     </>
   );

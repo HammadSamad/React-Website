@@ -17,7 +17,7 @@ const FILTERS = [
 const BLANK = { serviceType: 'room-service', guestId: '', roomId: '', serviceDescription: '', servicePrice: '' };
 
 export default function Services() {
-  const { services, setServices, guests, rooms, staff, notify, refreshAll } = useData();
+  const { services, guests, rooms, staff, notify, refreshAll } = useData();
   const [filter, setFilter] = useState('all');
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState(BLANK);
@@ -39,13 +39,13 @@ export default function Services() {
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const price = Number(form.servicePrice);
-  const canAdd = form.serviceType && form.serviceDescription.trim() && Number.isFinite(price) && price >= 0;
+  const canAdd = form.guestId && form.serviceType && form.serviceDescription.trim() && Number.isFinite(price) && price >= 0;
   const submit = async () => {
     if (!canAdd) return;
     try {
       const payload = {
         serviceType: form.serviceType,
-        guestId: form.guestId || null,
+        guestId: form.guestId,
         roomId: form.roomId || null,
         serviceDescription: form.serviceDescription.trim(),
         servicePrice: price,
@@ -62,7 +62,7 @@ export default function Services() {
 
   const getStatusActions = (s) => {
     const sid = s._id || s.id;
-    const update = (status) => servicesApi.updateStatus(sid, status).then(() => refreshAll()).catch(() => {});
+    const update = (status) => servicesApi.updateStatus(sid, status).then(() => refreshAll()).catch((e) => notify(e.message || 'Status could not be updated.', 'error'));
     switch (s.serviceStatus) {
       case 'requested': return <><button className="btn btn--sm" onClick={() => update('in-progress')}>Start</button></>;
       case 'in-progress': return <button className="btn btn--sm" onClick={() => update('completed')}>Complete</button>;
@@ -127,15 +127,17 @@ export default function Services() {
                     <td>
                       <div className="row-actions">
                         {getStatusActions(s)}
-                        <button className="icon-btn icon-btn--danger" title="Delete request" onClick={() => setConfirmDelete(s)}><Icon name="trash" size={15} /></button>
+                        <button className="icon-btn icon-btn--danger" title="Delete request" aria-label="Delete request" onClick={() => setConfirmDelete(s)}><Icon name="trash" size={15} /></button>
                       </div>
                     </td>
                   </tr>
                 );
               })}
+            {filtered.length === 0 && (
+              <tr><td colSpan={6} className="dash-empty"><Icon name="sparkles" size={30} /><p>No requests here.</p></td></tr>
+            )}
             </tbody>
           </table>
-          {filtered.length === 0 && <div className="dash-empty"><Icon name="sparkles" size={30} /><p>No requests here.</p></div>}
         </div>
       </section>
 
@@ -161,7 +163,7 @@ export default function Services() {
             </select></label>
         </div>
         <div className="form-grid form-grid--2" style={{ marginTop: '1rem' }}>
-          <label className="field"><span className="field-label">Guest</span>
+          <label className="field"><span className="field-label">Guest *</span>
             <select className="select" value={form.guestId} onChange={set('guestId')}>
               <option value="">—</option>
               {guests.map((g) => <option key={g._id || g.id} value={g._id || g.id}>{g.guestName || g.name}</option>)}

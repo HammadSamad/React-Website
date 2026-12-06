@@ -57,7 +57,7 @@ export default function About() {
             { end: 2026 - hotelInfo.established, suffix: '', label: 'Years of hospitality' },
             { end: hotelInfo.properties, suffix: '', label: 'Properties worldwide' },
             { end: hotelInfo.awards, suffix: '', label: 'International awards' },
-            { end: 4.8, decimals: 1, suffix: '', label: 'Guest satisfaction' },
+            { end: 4.9, decimals: 1, suffix: '', label: 'Guest satisfaction' },
           ].map((s, i) => (
             <Reveal key={s.label} delay={i * 0.08} className="about-stat">
               <span className="about-stat__num"><CountUp value={s.end} decimals={s.decimals || 0} suffix={s.suffix} /></span>

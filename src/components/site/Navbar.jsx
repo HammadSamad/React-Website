@@ -22,16 +22,26 @@ export default function Navbar({ solid = false }) {
   const account = user?.role === 'guest' ? '/account' : '/dashboard';
 
   useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      setScrolled((prev) => {
+        const next = window.scrollY > 40;
+        return next === prev ? prev : next;
+      });
+    };
     const onScroll = () => {
-      setScrolled(window.scrollY > 40);
+      if (frame) return;
+      frame = requestAnimationFrame(update);
     };
 
-    onScroll();
+    update();
 
     window.addEventListener('scroll', onScroll, { passive: true });
 
     return () => {
       window.removeEventListener('scroll', onScroll);
+      if (frame) cancelAnimationFrame(frame);
     };
   }, []);
 
@@ -135,15 +145,15 @@ export default function Navbar({ solid = false }) {
             className="nav__mobile grain"
             initial={{
               opacity: 0,
-              clipPath: 'inset(0 0 100% 0)',
+              y: '-100%',
             }}
             animate={{
               opacity: 1,
-              clipPath: 'inset(0 0 0% 0)',
+              y: '0%',
             }}
             exit={{
               opacity: 0,
-              clipPath: 'inset(0 0 100% 0)',
+              y: '-100%',
             }}
             transition={{
               duration: 0.55,

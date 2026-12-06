@@ -16,7 +16,7 @@ export function AreaChart({ data, color = '#c3a15b', height = 220, labels }) {
 
   return (
     <div className="chart chart--area" style={{ height }}>
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" width="100%" height="100%">
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" width="100%" height="100%" role="img" aria-hidden="true">
         <defs>
           <linearGradient id={`fill-${uid}`} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={color} stopOpacity="0.28" />
@@ -90,7 +90,7 @@ export function Donut({ data, size = 176, thickness = 14, centerLabel, centerVal
   const R = 15.9155; // circumference ≈ 100
   return (
     <div className="chart-donut" style={{ width: size, height: size }}>
-      <svg viewBox="0 0 42 42">
+      <svg viewBox="0 0 42 42" role="img" aria-hidden="true">
         <circle cx="21" cy="21" r={R} fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth={thickness / 6} />
         {data.map((d, i) => {
           const pct = (d.value / total) * 100;

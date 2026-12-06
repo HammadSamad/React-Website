@@ -38,9 +38,13 @@ export default function Footer() {
               craft — {hotelInfo.properties} houses, one enduring standard.
             </p>
             <div className="footer__social">
-              {['Instagram', 'Journal', 'LinkedIn'].map((s) => (
-                <a key={s} href="#" className="link-underline" onClick={(e) => e.preventDefault()}>
-                  {s}
+              {[
+                { label: 'Instagram', href: 'https://instagram.com/luxurystay' },
+                { label: 'Journal', href: 'https://luxurystay.com/journal' },
+                { label: 'LinkedIn', href: 'https://linkedin.com/company/luxurystay' },
+              ].map((s) => (
+                <a key={s.label} href={s.href} target="_blank" rel="noopener noreferrer" className="link-underline">
+                  {s.label}
                 </a>
               ))}
             </div>
@@ -73,9 +77,9 @@ export default function Footer() {
           <span>© {hotelInfo.established}–{year} {hotelInfo.full}. All rights reserved.</span>
           <span className="footer__coords">{hotelInfo.coords}</span>
           <div className="footer__legal">
-            <a href="#" onClick={(e) => e.preventDefault()} className="link-underline">Privacy</a>
-            <a href="#" onClick={(e) => e.preventDefault()} className="link-underline">Terms</a>
-            <a href="#" onClick={(e) => e.preventDefault()} className="link-underline">Accessibility</a>
+            <Link to="/privacy" className="link-underline">Privacy</Link>
+            <Link to="/terms" className="link-underline">Terms</Link>
+            <Link to="/accessibility" className="link-underline">Accessibility</Link>
           </div>
         </div>
       </div>

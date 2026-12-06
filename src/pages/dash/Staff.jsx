@@ -3,8 +3,10 @@ import DashHeader from '../../components/dash/DashHeader.jsx';
 import Modal from '../../components/common/Modal.jsx';
 import Icon from '../../components/common/Icon.jsx';
 import { useData } from '../../context/DataContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { staffApi } from '../../lib/api.js';
 import { roleLabels } from '../../data/hotel.js';
+import { useDebouncedValue } from '../../lib/useDebounced.js';
 const ROLES = ['admin', 'manager', 'receptionist', 'housekeeping', 'maintenance'];
 const SHIFTS = ['Day', 'Morning', 'Evening', 'Night'];
 const PHONE_RE = /^(?=(?:\D*\d){11,15}\D*$)[\d\s().+/-]*$/;
@@ -17,7 +19,12 @@ const randomPassword = (len = 12) => {
 
 export default function Staff() {
   const { staff, toggleStaffStatus, notify, refreshAll } = useData();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
+  // Only administrators can create or assign the administrator role.
+  const selectableRoles = isAdmin ? ROLES : ROLES.filter((r) => r !== 'admin' && r !== 'manager');
   const [q, setQ] = useState('');
+  const debouncedQ = useDebouncedValue(q);
   const [roleTab, setRoleTab] = useState('all');
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState(BLANK);
@@ -25,6 +32,7 @@ export default function Staff() {
   const [editForm, setEditForm] = useState(BLANK);
   const [showPass, setShowPass] = useState(false);
   const [showEditPass, setShowEditPass] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(null);
 
   const counts = useMemo(() => {
     const c = { all: staff.length };
@@ -34,9 +42,9 @@ export default function Staff() {
 
   const filtered = useMemo(() => staff.filter((s) => {
     if (roleTab !== 'all' && s.staffRole !== roleTab) return false;
-    if (!q) return true;
-    return `${s.staffName} ${s.staffTitle} ${s.staffEmail}`.toLowerCase().includes(q.toLowerCase());
-  }), [staff, roleTab, q]);
+    if (!debouncedQ) return true;
+    return `${s.staffName} ${s.staffTitle} ${s.staffEmail}`.toLowerCase().includes(debouncedQ.toLowerCase());
+  }), [staff, roleTab, debouncedQ]);
 
   const canAdd = form.staffName.trim() && form.staffEmail.trim() && PHONE_RE.test(form.staffPhone.trim()) && form.password.trim().length >= 8;
   const submit = async () => {
@@ -71,6 +79,18 @@ export default function Staff() {
       setEditingId(null);
       refreshAll();
       notify('Staff member updated');
+    } catch (e) {
+      notify(e.message, 'error');
+    }
+  };
+
+  const deleteStaff = async () => {
+    if (!confirmDelete) return;
+    try {
+      await staffApi.delete(confirmDelete);
+      setConfirmDelete(null);
+      refreshAll();
+      notify('Staff member deleted');
     } catch (e) {
       notify(e.message, 'error');
     }
@@ -135,14 +155,17 @@ export default function Staff() {
                   </td>
                   <td>
                     <div className="row-actions">
-                      <button className="icon-btn" onClick={() => openEdit(s)} title="Edit member"><Icon name="edit" size={15} /></button>
+                      <button className="icon-btn" onClick={() => openEdit(s)} title="Edit member" aria-label="Edit member"><Icon name="edit" size={15} /></button>
+                      <button className="icon-btn icon-btn--danger" title="Delete member" aria-label="Delete member" onClick={() => setConfirmDelete(s._id || s.id)}><Icon name="trash" size={15} /></button>
                     </div>
                   </td>
                 </tr>
               ))}
+            {filtered.length === 0 && (
+              <tr><td colSpan={6} className="dash-empty"><Icon name="shield" size={30} /><p>No staff found.</p></td></tr>
+            )}
             </tbody>
           </table>
-          {filtered.length === 0 && <div className="dash-empty"><Icon name="shield" size={30} /><p>No staff found.</p></div>}
         </div>
       </section>
 
@@ -165,7 +188,7 @@ export default function Staff() {
         <div className="form-grid" style={{ marginTop: '1rem' }}>
           <label className="field"><span className="field-label">Role *</span>
             <select className="select" value={form.staffRole} onChange={(e) => setForm((f) => ({ ...f, staffRole: e.target.value }))}>
-              {ROLES.map((r) => <option key={r} value={r}>{roleLabels[r]}</option>)}
+              {selectableRoles.map((r) => <option key={r} value={r}>{roleLabels[r]}</option>)}
             </select></label>
           <label className="field"><span className="field-label">Shift</span>
             <select className="select" value={form.staffShift} onChange={(e) => setForm((f) => ({ ...f, staffShift: e.target.value }))}>
@@ -182,10 +205,10 @@ export default function Staff() {
           <label className="field"><span className="field-label">Password * <em style={{ fontWeight: 400, opacity: 0.7 }}>(sign-in)</em></span>
             <div className="pass-wrap">
               <input className="input" name="staffPassword" autoComplete="new-password" type={showPass ? 'text' : 'password'} required minLength={8} value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} placeholder="At least 8 characters" />
-              <button type="button" className="icon-btn" onClick={() => setShowPass((v) => !v)} title={showPass ? 'Hide password' : 'Show password'}><Icon name={showPass ? 'eye-off' : 'eye'} size={16} /></button>
+              <button type="button" className="icon-btn" onClick={() => setShowPass((v) => !v)} title={showPass ? 'Hide password' : 'Show password'} aria-label={showPass ? 'Hide password' : 'Show password'}><Icon name={showPass ? 'eyeOff' : 'eye'} size={16} /></button>
             </div>
-            <button type="button" className="btn btn--sm btn--outline" style={{ marginTop: 6 }} onClick={() => setForm((f) => ({ ...f, password: randomPassword() }))}>Generate password</button>
           </label>
+          <button type="button" className="btn btn--sm btn--light" style={{ alignSelf: 'end', fontWeight: 'bold', color: 'var(--ink-text)', borderColor: 'var(--brass)', backgroundColor: 'var(--brass)' }} onClick={() => setForm((f) => ({ ...f, password: randomPassword() }))}>Generate password</button>
         </div>
         {!form.staffName.trim() && <p className="room-form__warn"><Icon name="info" size={14} /> Staff name is required.</p>}
         {!form.staffEmail.trim() && <p className="room-form__warn"><Icon name="info" size={14} /> Staff email is required.</p>}
@@ -213,7 +236,7 @@ export default function Staff() {
         <div className="form-grid" style={{ marginTop: '1rem' }}>
           <label className="field"><span className="field-label">Role *</span>
             <select className="select" value={editForm.staffRole} onChange={(e) => setEditForm((f) => ({ ...f, staffRole: e.target.value }))}>
-              {ROLES.map((r) => <option key={r} value={r}>{roleLabels[r]}</option>)}
+              {selectableRoles.map((r) => <option key={r} value={r}>{roleLabels[r]}</option>)}
             </select></label>
           <label className="field"><span className="field-label">Shift</span>
             <select className="select" value={editForm.staffShift} onChange={(e) => setEditForm((f) => ({ ...f, staffShift: e.target.value }))}>
@@ -230,12 +253,25 @@ export default function Staff() {
           <label className="field"><span className="field-label">Reset password</span>
             <div className="pass-wrap">
               <input className="input" name="staffPassword" autoComplete="new-password" type={showEditPass ? 'text' : 'password'} value={editForm.password} onChange={(e) => setEditForm((f) => ({ ...f, password: e.target.value }))} placeholder="Leave blank to keep current password" />
-              <button type="button" className="icon-btn" onClick={() => setShowEditPass((v) => !v)} title={showEditPass ? 'Hide password' : 'Show password'}><Icon name={showEditPass ? 'eye-off' : 'eye'} size={16} /></button>
+              <button type="button" className="icon-btn" onClick={() => setShowEditPass((v) => !v)} title={showEditPass ? 'Hide password' : 'Show password'} aria-label={showEditPass ? 'Hide password' : 'Show password'}><Icon name={showEditPass ? 'eyeOff' : 'eye'} size={16} /></button>
             </div>
             <small style={{ display: 'block', marginTop: 5, fontSize: '0.78rem', opacity: 0.65 }}>Sets the sign-in password. If none exists yet, saving one creates the account.</small>
           </label>
         </div>
         {editForm.staffPhone.trim() && !PHONE_RE.test(editForm.staffPhone.trim()) && <p className="room-form__warn"><Icon name="info" size={14} /> Enter a phone number with 11 to 15 digits, e.g. +65 8123 4567.</p>}
+      </Modal>
+
+      <Modal
+        open={!!confirmDelete}
+        onClose={() => setConfirmDelete(null)}
+        title="Delete staff member?"
+        subtitle="This will permanently remove the staff account. This action cannot be undone."
+        footer={<>
+          <button className="btn btn--outline" onClick={() => setConfirmDelete(null)}>Keep member</button>
+          <button className="btn btn--danger" onClick={deleteStaff}><Icon name="trash" size={15} /> Delete member</button>
+        </>}
+      >
+        <p style={{ margin: 0, color: 'var(--ink-soft, #6b7280)', fontSize: '0.95rem' }}>Are you sure you want to permanently delete this staff member? This cannot be undone.</p>
       </Modal>
     </>
   );

@@ -4,6 +4,7 @@ import PageHero from '../../components/site/PageHero.jsx';
 import Reveal from '../../components/common/Reveal.jsx';
 import Icon from '../../components/common/Icon.jsx';
 import StatusBadge from '../../components/dash/StatusBadge.jsx';
+import { SkeletonTable, SkeletonListItem, SkeletonKpiGrid } from '../../components/common/Skeleton.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useData } from '../../context/DataContext.jsx';
 import { myBillingApi } from '../../lib/api.js';
@@ -38,12 +39,14 @@ export default function Billing() {
   const [submitting, setSubmitting] = useState(false);
   const [invTab, setInvTab] = useState('all');
   const [payTab, setPayTab] = useState('all');
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const load = () => {
     setLoading(true);
+    setLoadFailed(false);
     Promise.all([myBillingApi.invoices(), myBillingApi.payments()])
       .then(([inv, pay]) => { setInvoices(inv); setPayments(pay); })
-      .catch(() => {})
+      .catch(() => setLoadFailed(true))
       .finally(() => setLoading(false));
   };
   useEffect(() => { load(); }, []);
@@ -61,6 +64,15 @@ export default function Billing() {
       URL.revokeObjectURL(url);
     } catch (error) {
       notify(error.message || 'The invoice could not be downloaded.', 'error');
+    }
+  };
+
+  const emailInvoice = async (inv) => {
+    try {
+      await myBillingApi.emailPdf(inv._id || inv.id);
+      notify(`Invoice emailed to ${user?.email || 'your address'}.`, 'success');
+    } catch (error) {
+      notify(error.message || 'The invoice could not be emailed.', 'error');
     }
   };
 
@@ -88,12 +100,16 @@ export default function Billing() {
   useEffect(() => {
     const target = new URLSearchParams(window.location.search).get('invoice');
     if (!target) return;
+    // Only process deep link once per invoice ID to avoid re-processing on every invoices change
+    if (deepLinkRef.current === target) return;
     const inv = invoices.find((i) => String(i._id || i.id) === String(target));
     if (!inv) return;
-    deepLinkRef.current = true;
-    setPayingId(inv._id || inv.id);
+    deepLinkRef.current = target;
     const d = dueOf(inv);
     setPayAmount(d > 0 ? String(d) : '');
+    if (d > 0) {
+      setPayingId(inv._id || inv.id);
+    }
     setPayMethod('card');
     setTxnRef('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -128,10 +144,7 @@ export default function Billing() {
     deepLinkRef.current = false;
     requestAnimationFrame(() => {
       focusInvoice();
-      // Re-snap shortly after: the route fade + scroll-triggered reveals can
-      // shift layout a little, and an interrupted smooth scroll stops early.
       window.setTimeout(focusInvoice, 350);
-      // Final exact landing once the reveal animation has settled.
       window.setTimeout(snapInvoice, 900);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -158,7 +171,25 @@ export default function Billing() {
     }
     return m;
   }, [payments]);
-  const dueOf = (inv) => Math.max(0, Math.round((totalOf(inv) - (paidFor[String(inv._id)] || 0)) * 100) / 100);
+  // Track pending card/bank_transfer payments for UI display
+  // dueOf subtracts ALL pending payments (cash + card) to show the true remaining balance,
+  // matching real hotel PMS behaviour where in-flight payments reduce the amount due.
+  const pendingCardOrTransferFor = useMemo(() => {
+    const m = {};
+    for (const p of payments) {
+      if (p.paymentStatus !== 'pending' || p.paymentMethod === 'cash') continue;
+      const k = String(invIdOf(p) || '');
+      m[k] = (m[k] || 0) + Number(p.amount || 0);
+    }
+    return m;
+  }, [payments]);
+  const dueOf = (inv) => {
+  const total = totalOf(inv);
+  const paid = paidFor[String(inv._id)] || 0;
+  const pendingCash = pendingCashFor[String(inv._id)] || 0;
+  const pendingCard = pendingCardOrTransferFor[String(inv._id)] || 0;
+  return Math.max(0, Math.round((total - paid - pendingCash - pendingCard) * 100) / 100);
+};
 
   const outstanding = invoices.reduce((s, i) => s + dueOf(i), 0);
   const openInvoice = invoices.find((i) => i._id === payingId);
@@ -167,6 +198,7 @@ export default function Billing() {
   const INV_TABS = [
     { id: 'all', label: 'All' },
     { id: 'paid', label: 'Paid' },
+    { id: 'partially_paid', label: 'Partially Paid' },
     { id: 'pending', label: 'Pending' },
     { id: 'cancelled', label: 'Cancelled' },
   ];
@@ -205,7 +237,10 @@ export default function Billing() {
     try {
       const { url } = await myBillingApi.stripeCheckout({ invoiceId: openInvoice._id, amount });
       if (!url) throw new Error('Stripe returned no checkout URL.');
-      window.location.href = url;
+      // Open in new tab like Booking.jsx; fallback to notification if blocked
+      const win = window.open(url, '_blank');
+      if (!win) notify('Payment popup was blocked. Please allow popups for this site and try again, or use the "Pay later from Billing" link.', 'warn');
+      closePanel();
     } catch (error) {
       notify(error.message || 'Stripe checkout could not be started.', 'error');
       setSubmitting(false);
@@ -283,19 +318,16 @@ export default function Billing() {
           <Reveal className="bill-block" delay={0.08}>
             <div className="acct-block__head">
               <h2 className="acct-h2">Your invoices</h2>
-              <span className="acct-link acct-link--static">{user?.email}</span>
+              <Link to="/account" className="acct-link">Back to account <Icon name="arrowRight" size={14} /></Link>
+              <span className="acct-link acct-link--static" style={{ marginBottom: '1rem' }}>{user?.email}</span>
             </div>
 
             {loading ? (
-              <div className="acct-empty"><Icon name="loader" size={30} /><p>Loading your billing details…</p></div>
-            ) : invoices.length === 0 ? (
-              <div className="acct-empty">
-                <Icon name="receipt" size={30} />
-                <p>No invoices yet — they will appear here once placed by our front desk.</p>
-                <Link to="/booking" className="btn">Reserve a stay</Link>
-              </div>
+              <SkeletonKpiGrid count={3} />
             ) : (
               <>
+              </>
+            )}
                 <div className="acct-seg" role="tablist" aria-label="Filter invoices">
                   {INV_TABS.map((t) => (
                     <button
@@ -310,7 +342,9 @@ export default function Billing() {
                     </button>
                   ))}
                 </div>
-                {visibleInvoices.length === 0 ? (
+                {loading ? (
+                  <SkeletonTable rows={4} columns={6} />
+                ) : visibleInvoices.length === 0 ? (
                   <div className="acct-empty acct-empty--sm">
                     <Icon name="receipt" size={22} />
                     <p>No {INV_TABS.find((t) => t.id === invTab)?.label.toLowerCase()} invoices.</p>
@@ -320,10 +354,10 @@ export default function Billing() {
                     {visibleInvoices.map((inv) => {
                   const total = totalOf(inv);
                   const paid = paidFor[String(inv._id)] || 0;
-                  const due = dueOf(inv);
-                  const pendingCash = pendingCashFor[String(inv._id)] || 0;
-                  const awaiting = pendingCash > 0 && pendingCash >= due;
-                  const open = payingId === inv._id;
+const due = dueOf(inv);
+const pendingCash = pendingCashFor[String(inv._id)] || 0;
+const pendingCardOrTransfer = pendingCardOrTransferFor[String(inv._id)] || 0;
+const open = payingId === inv._id;
                   return (
                     <article className={`bill-inv${open ? ' is-open' : ''}`} id={`bill-inv-${inv._id}`} key={inv._id}>
                       <div className="bill-inv__head">
@@ -345,18 +379,33 @@ export default function Billing() {
                           <div className="bill-inv__status">
                             {paid > 0 && <span className="bill-inv__paid">{money(paid)} paid</span>}
                             <StatusBadge status={inv.paymentStatus} />
+                            {inv.paymentStatus === 'partially_paid' && (
+                              <span className="bill-inv__partial">{money(due)} still due</span>
+                            )}
                             {due > 0 && <span className="bill-inv__due">Balance due {money(due)}</span>}
                           </div>
-                          <button className="btn btn--outline" onClick={() => downloadInvoice(inv)}>
-                            <Icon name="download" size={15} /> PDF
-                          </button>
-                        {awaiting ? (
-                          <span className="bill-inv__awaiting"><Icon name="clock" size={15} /> Awaiting collection at the hotel</span>
-                        ) : due > 0 && !open ? (
-                          <button className="btn" onClick={() => openPay(inv)}>
-                            <Icon name="creditCard" size={16} /> Pay now
-                          </button>
-                        ) : null}
+                          <div className="bill-inv__actions">
+                            <button className="btn btn--outline" onClick={() => downloadInvoice(inv)}>
+                              <Icon name="download" size={15} /> PDF
+                            </button>
+                            <button className="btn btn--outline" onClick={() => emailInvoice(inv)}>
+                              <Icon name="mail" size={15} /> Email
+                            </button>
+                          </div>
+{due > 0 && !open ? (
+  <button className="btn" onClick={() => openPay(inv)}>
+    <Icon name="creditCard" size={16} /> Pay now
+  </button>
+) : (pendingCash > 0 || pendingCardOrTransfer > 0) ? (
+  <>
+    {pendingCash > 0 && (
+      <span className="bill-inv__awaiting"><Icon name="clock" size={15} /> Awaiting collection at the hotel</span>
+    )}
+    {pendingCardOrTransfer > 0 && (
+      <span className="bill-inv__awaiting"><Icon name="clock" size={15} /> Payment pending — awaiting confirmation</span>
+    )}
+  </>
+) : null}
                       </div>
 
                       {open && (
@@ -430,20 +479,19 @@ export default function Billing() {
                     </article>
                   );
                 })}
-                  </div>
+</div>
                 )}
-                </>
-              )}
-          </Reveal>
 
+              </Reveal>
           {/* Payment history */}
           <Reveal className="bill-block" delay={0.12}>
             <div className="acct-block__head">
               <h2 className="acct-h2">Payment history</h2>
-              <Link to="/account" className="acct-link">Back to account <Icon name="arrowRight" size={14} /></Link>
             </div>
 
-            {payments.length === 0 ? (
+            {loading ? (
+              <SkeletonTable rows={4} columns={4} />
+            ) : payments.length === 0 ? (
               <div className="acct-empty">
                 <Icon name="clock" size={30} />
                 <p>No payments yet.</p>
@@ -479,7 +527,7 @@ export default function Billing() {
                         <div className="bill-payrow__main">
                           <div className="bill-payrow__top">
                             {money(p.amount)}
-                            <span className="bill-payrow__inv">Invoice {refOf(p.invoiceId)}</span>
+                            <span className="bill-payrow__inv">Invoice {refOf(invIdOf(p))}</span>
                           </div>
                           <div className="bill-payrow__meta">
                             {paymentMethodById[p.paymentMethod]?.label || p.paymentMethod}

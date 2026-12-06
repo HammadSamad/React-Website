@@ -12,6 +12,21 @@ export const apiClient = axios.create({
   withCredentials: true,
 });
 
+// Add CSRF token from cookie to state-changing requests
+apiClient.interceptors.request.use((config) => {
+  const stateChanging = ['post', 'put', 'patch', 'delete'].includes(config.method?.toLowerCase());
+  if (stateChanging) {
+    const csrfToken = document.cookie
+      .split('; ')
+      .find((row) => row.startsWith('csrf_token='))
+      ?.split('=')[1];
+    if (csrfToken) {
+      config.headers['X-CSRF-Token'] = csrfToken;
+    }
+  }
+  return config;
+});
+
 function extractErrorMessage(data) {
   if (!data) return 'The request could not be completed.';
   if (typeof data === 'string') return data;
@@ -86,7 +101,7 @@ export async function apiForm(path, { method = 'POST', body } = {}) {
   }
 }
 
-function extractArray(data, keys = ['data', 'rooms', 'reservations', 'guests', 'staff', 'invoices', 'housekeeping', 'maintenance', 'feedback', 'services', 'notifications', 'payments', 'reports']) {
+function extractArray(data, keys = ['data', 'rooms', 'reservations', 'guests', 'staff', 'invoices', 'housekeeping', 'maintenance', 'feedback', 'services', 'notifications', 'payments', 'reports', 'contacts']) {
   if (Array.isArray(data)) return data;
   for (const key of keys) {
     if (Array.isArray(data[key])) return data[key];
@@ -127,6 +142,7 @@ function formDataToNumericJson(fd) {
 export const roomsApi = {
   list: () => api('/room/viewRoom').then(extractArray),
   get: (id) => api(`/room/viewRoom/${id}`),
+  getByNumber: (roomNumber) => api(`/room/viewRoom/number/${roomNumber}`),
   available: (checkInDate, checkOutDate, guests) => api(`/room/available?checkInDate=${encodeURIComponent(checkInDate)}&checkOutDate=${encodeURIComponent(checkOutDate)}${guests ? `&numberOfGuests=${encodeURIComponent(guests)}` : ''}`).then(extractArray),
   create: (data) => {
     if (data instanceof FormData && !data.has('images')) return api('/room/addRoom', { method: 'POST', body: formDataToNumericJson(data) });
@@ -147,7 +163,7 @@ export const roomsApi = {
 export const reservationsApi = {
   list: () => api('/reservation/viewReservation').then(extractArray),
   get: (id) => api(`/reservation/viewReservation/${id}`),
-  create: (data) => api('/reservation/addReservation', { method: 'POST', body: data }),
+  create: (data, idempotencyKey) => api('/reservation/addReservation', { method: 'POST', body: data, headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined }),
   update: (id, data) => api(`/reservation/updateReservation/${id}`, { method: 'PUT', body: data }),
   delete: (id) => api(`/reservation/deleteReservation/${id}`, { method: 'DELETE' }),
   cancel: (id, reason) => api(`/reservation/cancelReservation/${id}`, { method: 'PUT', body: { reason } }),
@@ -190,12 +206,19 @@ export const feedbackApi = {
   list: () => api('/feedback/viewFeedback').then(extractArray),
   get: (id) => api(`/feedback/viewFeedback/${id}`),
   create: (data) => api('/feedback/addFeedback', { method: 'POST', body: data }),
-  contact: (data) => api('/feedback/contact', { method: 'POST', body: data }),
   publicReviews: () => api('/feedback/public-reviews'),
   submitReview: (data) => api('/feedback/public-review', { method: 'POST', body: data }),
   update: (id, data) => api(`/feedback/updateFeedback/${id}`, { method: 'PUT', body: data }),
   delete: (id) => api(`/feedback/deleteFeedback/${id}`, { method: 'DELETE' }),
   filter: (filters) => api('/feedback/filterFeedback', { method: 'POST', body: filters }).then(extractArray),
+};
+
+export const contactApi = {
+  submit: (data) => api('/contact/submit', { method: 'POST', body: data }),
+  list: () => api('/contact/view').then(extractArray),
+  get: (id) => api(`/contact/view/${id}`),
+  update: (id, data) => api(`/contact/update/${id}`, { method: 'PUT', body: data }),
+  delete: (id) => api(`/contact/delete/${id}`, { method: 'DELETE' }),
 };
 
 export const checkInOutApi = {
@@ -241,7 +264,7 @@ export const paymentsApi = {
   update: (id, data) => api(`/payment/updatePayment/${id}`, { method: 'PUT', body: data }),
   delete: (id) => api(`/payment/deletePayment/${id}`, { method: 'DELETE' }),
   markPaid: (id) => api(`/payment/markPaid/${id}`, { method: 'PUT' }),
-  refund: (id) => api(`/payment/refundPayment/${id}`, { method: 'PUT' }),
+  refund: (id, data) => api(`/payment/refundPayment/${id}`, { method: 'PUT', body: data }),
   stripeCheckout: (data) => api('/stripe/checkout', { method: 'POST', body: data }),
 };
 
@@ -254,6 +277,7 @@ export const myBillingApi = {
     const response = await apiClient.get(`/billing/invoices/${id}/pdf`, { responseType: 'blob' });
     return response.data;
   },
+  emailPdf: (id) => api(`/billing/invoices/${id}/email`, { method: 'POST' }),
 };
 
 function buildRange(startDate, endDate) {
@@ -273,6 +297,7 @@ export const reportsApi = {
   booking: (startDate, endDate) => api(`/report/bookingReport${buildRange(startDate, endDate)}`),
   feedback: () => api('/report/feedbackReport'),
   dashboard: (startDate, endDate) => api(`/report/dashboard${buildRange(startDate, endDate)}`),
+  forecast: (days = 14) => api(`/report/forecast?days=${encodeURIComponent(days)}`),
   exportPdf: async (startDate, endDate) => {
     const q = buildRange(startDate, endDate);
     try {
@@ -312,4 +337,9 @@ export const aboutApi = {
   get: () => api('/about/viewAbout'),
   create: (formData) => apiForm('/about/addAbout', { method: 'POST', body: formData }),
   update: (formData) => apiForm('/about/editAbout', { method: 'PUT', body: formData }),
+};
+
+export const privacyApi = {
+  exportData: () => api('/privacy/export'),
+  eraseData: (confirm = true) => api('/privacy/eradicate', { method: 'DELETE', body: { confirm } }),
 };

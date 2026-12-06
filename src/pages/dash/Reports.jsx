@@ -59,7 +59,7 @@ function downloadCsv(filename, rows) {
 }
 
 export default function Reports() {
-  const { analytics, reservations, rooms, feedback, notify } = useData();
+  const { reservations, rooms, feedback, invoices, notify } = useData();
   const now = useNow();
   const today = useToday();
   const longDate = now.toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -72,7 +72,10 @@ export default function Reports() {
   const [reportType, setReportType] = useState('occupancy');
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
-  const k = liveData?.kpis || analytics.kpis;
+  const [forecast, setForecast] = useState(null);
+  const k = liveData?.kpis || null;
+  const occupancySeries = liveData?.occupancySeries || null;
+  const bookingSource = liveData?.bookingSource || null;
   const p = PERIODS.find((x) => x.key === period) || PERIODS[1];
 
   useEffect(() => {
@@ -94,31 +97,55 @@ export default function Reports() {
   const loadSavedReports = () => reportsApi.list().then(setSavedReports).catch(() => setSavedReports([]));
   useEffect(() => { loadSavedReports(); }, []);
 
+  useEffect(() => {
+    let active = true;
+    reportsApi.forecast(14).then((data) => {
+      if (active && data && Array.isArray(data.horizon)) setForecast(data);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   const liveRevenue = metrics.revenue;
   const useLiveRevenue = !!liveRevenue && Array.isArray(liveRevenue.revenueByMonth) && liveRevenue.revenueByMonth.length > 0;
   const revenueBars = useMemo(() => {
     if (useLiveRevenue) {
       return (liveRevenue.months || []).map((label, i) => ({ label: monthShort(label), value: liveRevenue.revenueByMonth[i] }));
     }
-    const months = analytics.months.slice(-p.months);
-    const vals = analytics.revenueByMonth.slice(-p.months);
-    return months.map((m, i) => ({ label: m, value: vals[i] }));
-  }, [analytics, p.months, useLiveRevenue, liveRevenue]);
-  const periodRevenue = useMemo(() => revenueBars.reduce((s, r) => s + r.value, 0), [revenueBars]);
-  const revenueDisplay = (v) => (useLiveRevenue ? money(Math.round(v)) : `$${v}k`);
-
-  const revByType = useMemo(() => {
-    const m = {};
-    for (const r of reservations) {
-      let name = r.roomId?.roomType || r.typeId || 'Unknown';
-      if (r.roomId && !r.roomId.roomType) {
-         const room = rooms.find(rm => (rm._id || rm.id) === (r.roomId?._id || r.roomId));
-         if (room) name = room.roomType;
-      }
-      m[name] = (m[name] || 0) + (r.amount || r.totalPrice || 0);
+    const now = new Date();
+    const months = {};
+    for (let i = p.months - 1; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      months[`${d.getFullYear()}-${d.getMonth()}`] = { label: d.toLocaleString('en-US', { month: 'short' }), value: 0 };
     }
-    return Object.entries(m).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
-  }, [reservations, rooms]);
+    for (const inv of invoices) {
+      if ((inv.paymentStatus || inv.status) !== 'paid') continue;
+      const d = new Date(inv.createdAt || inv.date || now);
+      const key = `${d.getFullYear()}-${d.getMonth()}`;
+      if (months[key]) months[key].value += Number(inv.totalAmount || inv.amount || 0);
+    }
+    return Object.keys(months).map((key) => months[key]);
+  }, [invoices, p.months, useLiveRevenue, liveRevenue]);
+  const periodRevenue = useMemo(() => revenueBars.reduce((s, r) => s + r.value, 0), [revenueBars]);
+  const revenueDisplay = (v) => money(Math.round(v));
+
+  // Revenue by room type comes from paid invoices (reservations only carry the
+    // room link, never money) and the room type is resolved from the Rooms list.
+    const revByType = useMemo(() => {
+      const m = {};
+      const typeOf = (inv) => {
+        const roomId = inv.roomId;
+        if (!roomId) return 'Unknown';
+        const rid = typeof roomId === 'object' ? (roomId._id || roomId.id || roomId) : roomId;
+        const room = rid ? rooms.find((rm) => (rm._id || rm.id) === String(rid)) : null;
+        return room?.roomType || (typeof roomId === 'object' && roomId.roomType) || 'Unknown';
+      };
+      for (const inv of invoices) {
+        if ((inv.paymentStatus || inv.status) !== 'paid') continue;
+        const name = typeOf(inv);
+        m[name] = (m[name] || 0) + Number(inv.totalAmount || inv.amount || 0);
+      }
+      return Object.entries(m).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
+    }, [invoices, rooms]);
   const bookedTotal = useMemo(() => revByType.reduce((s, r) => s + r.value, 0), [revByType]);
 
   const resByStatus = useMemo(() => {
@@ -182,16 +209,16 @@ export default function Reports() {
       ['Period', p.label],
       [],
       ['Key metrics'],
-      ['Occupancy (%)', k.occupancy],
-      ['ADR ($)', k.adr],
-      ['RevPAR ($)', k.revpar],
-      ['Revenue MTD ($)', k.revenueMTD],
-      ['Guest satisfaction (/5)', k.satisfaction],
+      ['Occupancy (%)', k?.occupancy ?? ''],
+      ['ADR ($)', k?.adr ?? ''],
+      ['RevPAR ($)', k?.revpar ?? ''],
+      ['Revenue MTD ($)', k?.revenueMTD ?? ''],
+      ['Guest satisfaction (/5)', k?.satisfaction ?? ''],
       [],
-      ['Revenue by month' + (useLiveRevenue ? ' ($)' : ' ($k)')],
+      ['Revenue by month ($)'],
       ['Month', 'Revenue'],
-      ...revenueBars.map((r) => [r.label, useLiveRevenue ? `${r.value.toFixed(2)}` : `${r.value}k`]),
-      ['Total', useLiveRevenue ? periodRevenue.toFixed(2) : `${periodRevenue}k`],
+      ...revenueBars.map((r) => [r.label, r.value.toFixed(2)]),
+      ['Total', periodRevenue.toFixed(2)],
       [],
       ['Booked revenue by room type ($)'],
       ['Room type', 'Revenue'],
@@ -278,20 +305,24 @@ export default function Reports() {
         <span className="rep-meta">Revenue this period · <strong>{revenueDisplay(periodRevenue)}</strong></span>
       </div>
 
-      <div className="kpi-grid">
-        <StatCard label="Occupancy" value={k.occupancy} suffix="%" delta={k.occupancyDelta} icon="door" />
-        <StatCard label="ADR" value={k.adr} prefix="$" delta={k.adrDelta} icon="trendingUp" />
-        <StatCard label="RevPAR" value={k.revpar} prefix="$" delta={k.revparDelta} icon="chart" />
-        <StatCard label="Revenue · MTD" value={k.revenueMTD} prefix="$" delta={k.revenueDelta} icon="receipt" />
-        <StatCard label="Satisfaction" value={k.satisfaction} decimals={1} delta={k.satisfactionDelta} icon="star" />
-      </div>
+      {k ? (
+        <div className="kpi-grid">
+          <StatCard label="Occupancy" value={k.occupancy} suffix="%" delta={k.occupancyDelta} icon="door" />
+          <StatCard label="ADR" value={k.adr} prefix="$" delta={k.adrDelta} icon="trendingUp" />
+          <StatCard label="RevPAR" value={k.revpar} prefix="$" delta={k.revparDelta} icon="chart" />
+          <StatCard label="Revenue · MTD" value={k.revenueMTD} prefix="$" delta={k.revenueDelta} icon="receipt" />
+          <StatCard label="Satisfaction" value={k.satisfaction} decimals={1} delta={k.satisfactionDelta} icon="star" />
+        </div>
+      ) : (
+        <div className="dash-empty"><Icon name="chart" size={30} /><p>Live analytics couldn't be loaded. Check your connection and refresh.</p></div>
+      )}
 
       <div className="dash-grid dash-grid--2" style={{ marginBottom: '1.5rem' }}>
         <Reveal as="section" className="panel">
           <div className="panel__head">
             <div>
               <h2 className="panel__title">Revenue</h2>
-              <p className="panel__sub">{p.label} · {useLiveRevenue ? 'in dollars' : 'in thousands'}{metrics.revenue ? ` · ${money(metrics.revenue.totalRevenue)} total paid` : ''}</p>
+              <p className="panel__sub">{p.label} · in dollars{metrics.revenue ? ` · ${money(metrics.revenue.totalRevenue)} total paid` : ''}</p>
             </div>
             <span className="td-mut">{revenueDisplay(periodRevenue)} total</span>
           </div>
@@ -302,10 +333,10 @@ export default function Reports() {
           <div className="panel__head">
             <div>
               <h2 className="panel__title">Occupancy trend</h2>
-              <p className="panel__sub">Last 14 days · currently {k.occupancy}%</p>
+              <p className="panel__sub">Last 14 days · currently {k ? `${k.occupancy}%` : '—'}</p>
             </div>
           </div>
-          <AreaChart data={analytics.occupancySeries} height={240} labels={['-14d', '-10d', '-6d', '-3d', 'Today']} />
+          {k ? <AreaChart data={occupancySeries || []} height={240} labels={['-14d', '-10d', '-6d', '-3d', 'Today']} /> : <div className="dash-empty"><p>Unavailable.</p></div>}
         </Reveal>
       </div>
 
@@ -334,10 +365,45 @@ export default function Reports() {
           <div className="panel__head">
             <div><h2 className="panel__title">Booking source</h2><p className="panel__sub">Share of reservations</p></div>
           </div>
-          <div className="rep-donut">
-            <Donut data={analytics.bookingSource} centerValue={`${analytics.bookingSource[0].value}%`} centerLabel="Direct" />
-            <ChartLegend items={analytics.bookingSource.map((b, i) => ({ label: b.label, value: b.value, suffix: '%', color: SERIES[i % SERIES.length] }))} />
+          {k ? (
+            <div className="rep-donut">
+              <Donut data={bookingSource} centerValue={`${bookingSource[0]?.value || 0}%`} centerLabel="Direct" />
+              <ChartLegend items={bookingSource.map((b, i) => ({ label: b.label, value: b.value, suffix: '%', color: SERIES[i % SERIES.length] }))} />
+            </div>
+          ) : <div className="dash-empty"><p>Unavailable.</p></div>}
+        </Reveal>
+      </div>
+
+      <div className="dash-grid dash-grid--2" style={{ marginBottom: '1.5rem' }}>
+        <Reveal as="section" className="panel">
+          <div className="panel__head">
+            <div>
+              <h2 className="panel__title">Demand forecast</h2>
+              <p className="panel__sub">Next {forecast?.horizon?.length || 14} days · confirmed bookings + historical weekday demand</p>
+            </div>
           </div>
+          <Bars data={forecast?.horizon?.map((h) => ({ label: h.label, value: h.forecast })) || []} height={240} />
+        </Reveal>
+
+        <Reveal as="section" className="panel" delay={0.08}>
+          <div className="panel__head">
+            <div>
+              <h2 className="panel__title">Pricing recommendation</h2>
+              <p className="panel__sub">Optimized nightly rate vs. average base rate of {money(forecast?.baseRate || 0)}</p>
+            </div>
+          </div>
+          {forecast?.recommendation ? (
+            <div className="forecast-reco">
+              <div className="forecast-reco__head">
+                <Icon name="star" size={16} />
+                <span className={`tag tag--${forecast.recommendation.level}`}>{forecast.recommendation.level}</span>
+              </div>
+              <p className="forecast-reco__title">{forecast.recommendation.title}</p>
+              <p className="forecast-reco__text">{forecast.recommendation.text}</p>
+            </div>
+          ) : (
+            <div className="dash-empty"><Icon name="chart" size={30} /><p>No forecast available yet.</p></div>
+          )}
         </Reveal>
       </div>
 
@@ -413,7 +479,7 @@ export default function Reports() {
                   <td className="td-mut">{fmtDate(r.reportDate || r.createdAt)}</td>
                   <td className="num">
                     <div className="row-actions">
-                      <button className="icon-btn icon-btn--danger" title="Delete saved report" onClick={() => setConfirmDelete(r._id || r.id)}><Icon name="trash" size={15} /></button>
+                      <button className="icon-btn icon-btn--danger" title="Delete saved report" aria-label="Delete saved report" onClick={() => setConfirmDelete(r._id || r.id)}><Icon name="trash" size={15} /></button>
                     </div>
                   </td>
                 </tr>

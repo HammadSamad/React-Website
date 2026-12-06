@@ -1,9 +1,10 @@
 import { useState, useMemo, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import DashHeader from '../../components/dash/DashHeader.jsx';
 import Icon from '../../components/common/Icon.jsx';
 import { useData } from '../../context/DataContext.jsx';
-import { money, MODULES, ROLES, roleLabels } from '../../data/hotel.js';
-const CURRENCIES = ['USD', 'EUR', 'GBP', 'SGD'];
+import { MODULES, ROLES, roleLabels } from '../../data/hotel.js';
+const CURRENCIES = ['PKR', 'USD', 'EUR', 'GBP', 'SGD'];
 
 function Switch({ on, onChange, label, hint }) {
   return (
@@ -21,6 +22,11 @@ export default function Settings() {
   const { settings, updateSettings, rooms, rolePolicies, updateRolePolicies } = useData();
   const [draft, setDraft] = useState(settings);
   const [roleDraft, setRoleDraft] = useState(rolePolicies);
+
+  // Keep the working draft in sync with the server copy — otherwise a stale
+  // initial render (or a reload after saving) would let the form overwrite
+  // newer settings with the old draft on the next save.
+  useEffect(() => { if (settings) setDraft(settings); }, [settings]);
 
   useEffect(() => { setRoleDraft(rolePolicies); }, [rolePolicies]);
 
@@ -40,18 +46,24 @@ export default function Settings() {
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(settings);
   const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
-  const setRate = (id, v) => setDraft((d) => ({ ...d, rates: { ...d.rates, [id]: Number(v) || 0 } }));
   const setPolicy = (k, v) => setDraft((d) => ({ ...d, policies: { ...d.policies, [k]: v } }));
   const toggleNotif = (k) => setDraft((d) => ({ ...d, notifications: { ...d.notifications, [k]: !d.notifications[k] } }));
 
-  const save = () => updateSettings(draft);
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    if (saving || !dirty) return;
+    setSaving(true);
+    await updateSettings(draft);
+    setSaving(false);
+  };
 
   return (
     <>
       <DashHeader title="System" subtitle="Property configuration, rates, policies, and alerts.">
         <div className="dash-header__actions">
-          <button className="btn btn--outline btn--sm" onClick={() => setDraft(settings)} disabled={!dirty}>Reset</button>
-          <button className="btn btn--sm" onClick={save} disabled={!dirty}><Icon name="check" size={15} /> Save changes</button>
+          <button className="btn btn--outline btn--sm" onClick={() => setDraft(settings)} disabled={!dirty || saving}>Reset</button>
+          <button className="btn btn--sm" onClick={save} disabled={!dirty || saving}><Icon name={saving ? 'loader' : 'check'} size={15} /> {saving ? 'Saving…' : 'Save changes'}</button>
         </div>
       </DashHeader>
 
@@ -90,16 +102,15 @@ export default function Settings() {
 
         {/* Rates */}
         <section className="panel settings-span">
-          <div className="panel__head"><div><h2 className="panel__title">Room rates</h2><p className="panel__sub">Prices are managed in the API for individual rooms now. Below are typical base rates.</p></div></div>
+          <div className="panel__head">
+            <div><h2 className="panel__title">Room rates</h2><p className="panel__sub">Per-room pricing is set on the Rooms page — these are the current base rates.</p></div>
+            <Link to="/dashboard/rooms" className="btn btn--outline btn--sm"><Icon name="bed" size={15} /> Manage rates</Link>
+          </div>
           <div className="rate-grid on-dark">
             {uniqueRooms.map((t) => (
               <div className="rate-row" key={t._id || t.id}>
                 <div className="rate-row__name">{t.roomType}</div>
-                <div className="rate-input">
-                  <span className="rate-input__cur">$</span>
-                  <input className="input" type="number" value={t.roomPrice} disabled />
-                  <span className="rate-input__per">/night</span>
-                </div>
+                <div className="rate-input"><span className="rate-input__cur">$</span><span className="rate-input__val">{t.roomPrice}</span><span className="rate-input__per">/night</span></div>
               </div>
             ))}
           </div>

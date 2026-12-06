@@ -108,7 +108,7 @@ describe('Booking date-aware availability', () => {
     expect(continueButton()).toBeDisabled();
   });
 
-  it('moves the selection to a date-available room when the current one is taken', async () => {
+  it('keeps the selected tier and shows a notice when it becomes unavailable (no silent swap)', async () => {
     setup({
       rooms: [roomA, roomB],
       availability: [
@@ -117,11 +117,14 @@ describe('Booking date-aware availability', () => {
       ],
     });
 
-    await waitFor(() => expect(cardButton('Superior Twin')).toHaveClass('is-selected'));
+    // New M9 behavior: deep-linked/unavailable tier stays selected with notice
+    // instead of silently swapping to a cheaper tier
     expect(await screen.findByText(DATE_TAKEN_MESSAGE)).toBeInTheDocument();
-    expect(cardButton('Superior Twin')).toBeEnabled();
+    expect(await screen.findByText('"Deluxe King" is not available for your selected dates. Please choose another room type.')).toBeInTheDocument();
     expect(cardButton('Deluxe King')).toBeDisabled();
-    expect(continueButton()).toBeEnabled();
+    expect(cardButton('Deluxe King')).toHaveClass('is-selected');
+    expect(cardButton('Superior Twin')).toBeEnabled();
+    expect(continueButton()).toBeDisabled();
   });
 
   it('keeps maintenance rooms unavailable with the generic label regardless of dates', async () => {

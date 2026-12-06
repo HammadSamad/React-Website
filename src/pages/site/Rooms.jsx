@@ -66,6 +66,8 @@ export default function Rooms() {
                 <button
                   key={t}
                   className={`chip ${tier === t ? 'chip--active' : ''}`}
+                  aria-pressed={tier === t}
+                  aria-label={`Filter ${t}`}
                   onClick={() => setTier(t)}
                 >
                   {t}
@@ -108,7 +110,7 @@ export default function Rooms() {
               <button className="btn btn--outline btn--sm" onClick={reload}>Try again</button>
             </div>
           ) : (
-            <>            <p className="rooms-count">{list.length} {list.length === 1 ? 'residence' : 'residences'} available</p>
+            <>            <p className="rooms-count" aria-live="polite" aria-atomic="true">{list.length} {list.length === 1 ? 'residence' : 'residences'} available</p>
             {list.length === 0 ? (
               <div className="rooms-empty">
                 <Icon name="search" size={28} />

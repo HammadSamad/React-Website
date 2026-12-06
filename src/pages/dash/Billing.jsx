@@ -6,8 +6,10 @@ import Icon from '../../components/common/Icon.jsx';
 import { useData } from '../../context/DataContext.jsx';
 import { money, hotelInfo, paymentMethods } from '../../data/hotel.js';
 import { invoicesApi, paymentsApi } from '../../lib/api.js';
+import { useDebouncedValue } from '../../lib/useDebounced.js';
 const TABS = [
   { key: 'all', label: 'All' },
+  { key: 'partially_paid', label: 'Partially Paid' },
   { key: 'pending', label: 'Pending' },
   { key: 'paid', label: 'Paid' },
 ];
@@ -17,8 +19,9 @@ const fmt = (iso) => {
 };
 
 export default function Billing() {
-  const { invoices, setInvoices, guests, settings, notify, refreshAll } = useData();
+  const { invoices, guests, settings, notify, refreshAll, markInvoicePaid } = useData();
   const [q, setQ] = useState('');
+  const debouncedQ = useDebouncedValue(q);
   const [tab, setTab] = useState('all');
   const [active, setActive] = useState(null);
   const [creating, setCreating] = useState(false);
@@ -26,6 +29,22 @@ export default function Billing() {
   const [charges, setCharges] = useState({ roomCharges: '', foodCharges: '', laundryCharges: '', otherCharges: '', tax: '' });
   const [paymentModal, setPaymentModal] = useState(null);
   const [paymentForm, setPaymentForm] = useState({ amount: '', method: 'cash' });
+  const [markingPaid, setMarkingPaid] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [editCharges, setEditCharges] = useState({ roomCharges: '', foodCharges: '', laundryCharges: '', otherCharges: '', tax: '' });
+  const [confirmDelete, setConfirmDelete] = useState(null);
+
+  const markPaid = async (invId) => {
+    if (markingPaid) return;
+    setMarkingPaid(true);
+    try {
+      await markInvoicePaid(invId);
+      await refreshAll();
+    } catch (error) {
+      notify(error.message || 'Could not mark the invoice as paid.', 'error');
+    }
+    setMarkingPaid(false);
+  };
 
   const gById = useMemo(() => {
     const m = {};
@@ -46,15 +65,15 @@ export default function Billing() {
   }, [invoices]);
 
   const outstanding = useMemo(
-    () => invoices.filter((i) => i.paymentStatus === 'pending').reduce((s, i) => s + (i.totalAmount || 0), 0),
+    () => invoices.filter((i) => ['pending', 'partially_paid'].includes(i.paymentStatus)).reduce((s, i) => s + (i.totalAmount || 0), 0),
     [invoices]
   );
 
   const filtered = useMemo(() => invoices.filter((inv) => {
     if (tab !== 'all' && inv.paymentStatus !== tab) return false;
-    if (!q) return true;
-    return `${nameOf(inv)} ${(inv._id || inv.id || '').slice(-6)}`.toLowerCase().includes(q.toLowerCase());
-  }), [invoices, tab, q]);
+    if (!debouncedQ) return true;
+    return `${nameOf(inv)} ${(inv._id || inv.id || '').slice(-6)}`.toLowerCase().includes(debouncedQ.toLowerCase());
+  }), [invoices, tab, debouncedQ]);
 
   const inv = active ? invoices.find((i) => (i._id || i.id) === active) : null;
 
@@ -115,6 +134,57 @@ export default function Billing() {
     }
   };
 
+  const emailInvoice = async (id) => {
+    try {
+      await invoicesApi.emailPdf(id);
+      notify('Invoice emailed to the guest.');
+    } catch (e) {
+      notify(e.message, 'error');
+    }
+  };
+
+  const openEdit = (invoice) => {
+    setEditCharges({
+      roomCharges: invoice.roomCharges || '',
+      foodCharges: invoice.foodCharges || '',
+      laundryCharges: invoice.laundryCharges || '',
+      otherCharges: invoice.otherCharges || '',
+      tax: invoice.tax || '',
+    });
+    setEditingId(invoice._id || invoice.id);
+    setActive(null);
+  };
+
+  const saveEdit = async () => {
+    try {
+      const payload = {
+        roomCharges: Number(editCharges.roomCharges || 0),
+        foodCharges: Number(editCharges.foodCharges || 0),
+        laundryCharges: Number(editCharges.laundryCharges || 0),
+        otherCharges: Number(editCharges.otherCharges || 0),
+        tax: Number(editCharges.tax || 0),
+      };
+      await invoicesApi.update(editingId, payload);
+      refreshAll();
+      setEditingId(null);
+      notify('Invoice updated');
+    } catch (e) {
+      notify(e.message, 'error');
+    }
+  };
+
+  const deleteInvoice = async () => {
+    if (!confirmDelete) return;
+    try {
+      await invoicesApi.delete(confirmDelete);
+      setConfirmDelete(null);
+      refreshAll();
+      notify('Invoice deleted');
+    } catch (e) {
+      notify(e.message, 'error');
+    }
+  };
+
   return (
     <>
       <DashHeader title="Billing" subtitle="Invoices, folios, and settlement.">
@@ -158,13 +228,17 @@ export default function Billing() {
                   <td>
                     <div className="row-actions">
                       <button className="btn btn--sm btn--ghost" onClick={() => setActive(invoice._id || invoice.id)}>View</button>
+                      <button className="icon-btn" title="Edit invoice" aria-label="Edit invoice" onClick={() => openEdit(invoice)}><Icon name="edit" size={15} /></button>
+                      <button className="icon-btn icon-btn--danger" title="Delete invoice" aria-label="Delete invoice" onClick={() => setConfirmDelete(invoice._id || invoice.id)}><Icon name="trash" size={15} /></button>
                     </div>
                   </td>
                 </tr>
               ))}
+            {filtered.length === 0 && (
+              <tr><td colSpan={6} className="dash-empty"><Icon name="receipt" size={30} /><p>No invoices found.</p></td></tr>
+            )}
             </tbody>
           </table>
-          {filtered.length === 0 && <div className="dash-empty"><Icon name="receipt" size={30} /><p>No invoices found.</p></div>}
         </div>
       </section>
 
@@ -174,15 +248,16 @@ export default function Billing() {
         wide
         title="Invoice"
         subtitle={`#${(inv?._id || inv?.id || '').slice(-6).toUpperCase()}`}
-        footer={inv && <>
+        footer={inv && (['pending', 'partially_paid'].includes(inv.paymentStatus) ? <>
           <button className="btn btn--outline" onClick={() => downloadPdf(inv._id || inv.id)}><Icon name="download" size={15} /> Download PDF</button>
-          {inv.paymentStatus === 'pending'
-            ? <button className="btn" onClick={() => { setPaymentModal(inv._id || inv.id); setPaymentForm({ amount: '', method: 'cash' }); }}><Icon name="creditCard" size={15} /> Add payment</button>
-            : <button className="btn" disabled><Icon name="circleCheck" size={15} /> Settled</button>}
-          {inv.paymentStatus === 'pending'
-            ? <button className="btn" onClick={() => { const invId = inv._id || inv.id; invoicesApi.updatePaymentStatus(invId, 'paid').then(() => refreshAll()).catch(() => {}); }}><Icon name="check" size={15} /> Mark paid</button>
-            : <button className="btn" disabled><Icon name="circleCheck" size={15} /> Settled</button>}
-        </>}
+          <button className="btn btn--outline" onClick={() => emailInvoice(inv._id || inv.id)}><Icon name="mail" size={15} /> Email</button>
+          <button className="btn btn--outline" onClick={() => { setPaymentModal(inv._id || inv.id); setPaymentForm({ amount: '', method: 'cash' }); }}><Icon name="creditCard" size={15} /> Add payment</button>
+          <button className="btn" disabled={markingPaid} onClick={() => markPaid(inv._id || inv.id)}><Icon name={markingPaid ? 'loader' : 'check'} size={15} /> {markingPaid ? 'Marking…' : 'Mark paid'}</button>
+        </> : <>
+          <button className="btn btn--outline" onClick={() => downloadPdf(inv._id || inv.id)}><Icon name="download" size={15} /> Download PDF</button>
+          <button className="btn btn--outline" onClick={() => emailInvoice(inv._id || inv.id)}><Icon name="mail" size={15} /> Email</button>
+          <button className="btn" disabled><Icon name="circleCheck" size={15} /> Settled</button>
+        </>)}
       >
         {inv && (
           <div className="invoice-doc">
@@ -282,6 +357,52 @@ export default function Billing() {
           <select className="select" value={paymentForm.method} onChange={(e) => setPaymentForm((f) => ({ ...f, method: e.target.value }))}>
             {paymentMethods.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
           </select></label>
+      </Modal>
+
+      {/* Edit invoice */}
+      <Modal
+        open={!!editingId}
+        onClose={() => { setEditingId(null); setEditCharges({ roomCharges: '', foodCharges: '', laundryCharges: '', otherCharges: '', tax: '' }); }}
+        wide
+        title="Edit invoice"
+        subtitle="Update charge breakdown."
+        footer={<>
+          <button className="btn btn--outline" onClick={() => { setEditingId(null); setEditCharges({ roomCharges: '', foodCharges: '', laundryCharges: '', otherCharges: '', tax: '' }); }}>Cancel</button>
+          <button className="btn" onClick={saveEdit}>Save changes</button>
+        </>}
+      >
+        <div className="form-grid form-grid--2">
+          <label className="field"><span className="field-label">Room charges</span>
+            <input className="input" type="number" min="0" value={editCharges.roomCharges} onChange={(e) => setEditCharges((c) => ({ ...c, roomCharges: e.target.value }))} placeholder="0" /></label>
+          <label className="field"><span className="field-label">Food & beverage</span>
+            <input className="input" type="number" min="0" value={editCharges.foodCharges} onChange={(e) => setEditCharges((c) => ({ ...c, foodCharges: e.target.value }))} placeholder="0" /></label>
+        </div>
+        <div className="form-grid form-grid--2" style={{ marginTop: '1rem' }}>
+          <label className="field"><span className="field-label">Laundry</span>
+            <input className="input" type="number" min="0" value={editCharges.laundryCharges} onChange={(e) => setEditCharges((c) => ({ ...c, laundryCharges: e.target.value }))} placeholder="0" /></label>
+          <label className="field"><span className="field-label">Other charges</span>
+            <input className="input" type="number" min="0" value={editCharges.otherCharges} onChange={(e) => setEditCharges((c) => ({ ...c, otherCharges: e.target.value }))} placeholder="0" /></label>
+        </div>
+        <label className="field" style={{ marginTop: '1rem' }}><span className="field-label">Tax</span>
+          <input className="input" type="number" min="0" value={editCharges.tax} onChange={(e) => setEditCharges((c) => ({ ...c, tax: e.target.value }))} placeholder="0" /></label>
+
+        <div className="inv-create__totals" style={{ marginTop: '1.5rem' }}>
+          <div className="inv-create__row inv-create__row--grand"><span>Total</span><span>{money(Number(editCharges.roomCharges || 0) + Number(editCharges.foodCharges || 0) + Number(editCharges.laundryCharges || 0) + Number(editCharges.otherCharges || 0) + Number(editCharges.tax || 0))}</span></div>
+        </div>
+      </Modal>
+
+      {/* Delete invoice */}
+      <Modal
+        open={!!confirmDelete}
+        onClose={() => setConfirmDelete(null)}
+        title="Delete invoice?"
+        subtitle="This permanently removes the invoice. This action cannot be undone."
+        footer={<>
+          <button className="btn btn--outline" onClick={() => setConfirmDelete(null)}>Keep invoice</button>
+          <button className="btn btn--danger" onClick={deleteInvoice}><Icon name="trash" size={15} /> Delete invoice</button>
+        </>}
+      >
+        <p style={{ margin: 0, color: 'var(--ink-soft, #6b7280)', fontSize: '0.95rem' }}>Are you sure you want to permanently delete this invoice? This cannot be undone.</p>
       </Modal>
     </>
   );

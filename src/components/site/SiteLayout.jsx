@@ -1,8 +1,10 @@
-import { useEffect } from 'react';
+import { Suspense, useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import Navbar from './Navbar.jsx';
 import Footer from './Footer.jsx';
+import CookieConsent from './CookieConsent.jsx';
+import RouteFallback from '../common/RouteFallback.jsx';
 
 export function ScrollToTop() {
   const { pathname } = useLocation();
@@ -29,23 +31,28 @@ export default function SiteLayout() {
   const instant = pathname === '/booking';
   return (
     <>
+      <a href="#main-content" className="skip-link">Skip to content</a>
       <ScrollToTop />
       {!bare && <Navbar solid={instant} />}
-      <main>
+      <main id="main-content">
         {instant ? (
-          <Outlet />
+          <Suspense fallback={<RouteFallback />}>
+            <Outlet />
+          </Suspense>
         ) : (
           <motion.div
-            key={pathname}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
           >
-            <Outlet />
+            <Suspense fallback={<RouteFallback />}>
+              <Outlet />
+            </Suspense>
           </motion.div>
         )}
       </main>
       {!bare && <Footer />}
+      <CookieConsent />
     </>
   );
 }

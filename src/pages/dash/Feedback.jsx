@@ -24,10 +24,11 @@ function Stars({ rating, size = 14 }) {
 }
 
 export default function FeedbackPage() {
-  const { feedback, setFeedback, guests, notify, refreshAll } = useData();
+  const { feedback, guests, notify, refreshAll } = useData();
   const [rating, setRating] = useState('all');
   const [replyingId, setReplyingId] = useState(null);
   const [replyText, setReplyText] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(null);
 
   const guestMap = useMemo(() => Object.fromEntries(guests.map((g) => [g._id || g.id, g.guestName || g.name])), [guests]);
   const nameOf = (f) => {
@@ -71,7 +72,19 @@ export default function FeedbackPage() {
     const newStatus = f.feedbackStatus === 'resolved' ? 'new' : 'resolved';
     feedbackApi.update(fid, { feedbackStatus: newStatus }).then(() => {
       refreshAll();
-    }).catch(() => {});
+    }).catch((e) => notify(e.message || 'Status could not be updated.', 'error'));
+  };
+
+  const deleteFeedback = async () => {
+    if (!confirmDelete) return;
+    try {
+      await feedbackApi.delete(confirmDelete._id || confirmDelete.id);
+      setConfirmDelete(null);
+      refreshAll();
+      notify('Feedback deleted');
+    } catch (e) {
+      notify(e.message, 'error');
+    }
   };
 
   return (
@@ -141,6 +154,7 @@ export default function FeedbackPage() {
                 <button className={`fb-resolve ${isResolved ? 'is-on' : ''}`} onClick={() => toggleResolved(f)}>
                   <Icon name={isResolved ? 'circleCheck' : 'check'} size={14} /> {isResolved ? 'Resolved' : 'Mark resolved'}
                 </button>
+                <button className="icon-btn icon-btn--danger" title="Delete feedback" aria-label="Delete feedback" onClick={() => setConfirmDelete(f)}><Icon name="trash" size={14} /></button>
               </div>
             </article>
           );
@@ -170,6 +184,21 @@ export default function FeedbackPage() {
             </label>
           </>
         )}
+      </Modal>
+
+      <Modal
+        open={!!confirmDelete}
+        onClose={() => setConfirmDelete(null)}
+        title="Delete feedback?"
+        subtitle="This permanently removes the review."
+        footer={<>
+          <button className="btn btn--outline" onClick={() => setConfirmDelete(null)}>Keep feedback</button>
+          <button className="btn btn--danger" onClick={deleteFeedback}><Icon name="trash" size={15} /> Delete feedback</button>
+        </>}
+      >
+        <p style={{ margin: 0, color: 'var(--ink-soft, #6b7280)', fontSize: '0.95rem' }}>
+          Are you sure you want to delete this feedback? {confirmDelete?.feedbackMessage ? `“${confirmDelete.feedbackMessage.slice(0, 50)}…”` : ''}
+        </p>
       </Modal>
     </>
   );

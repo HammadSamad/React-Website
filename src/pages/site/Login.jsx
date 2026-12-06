@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import Icon from '../../components/common/Icon.jsx';
 import Modal from '../../components/common/Modal.jsx';
@@ -10,9 +10,10 @@ export default function Login() {
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const from = location.state?.from || '/dashboard';
 
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(searchParams.get('email') || '');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -24,15 +25,45 @@ export default function Login() {
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [resetError, setResetError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [reqBusy, setReqBusy] = useState(false);
+  const [pwBusy, setPwBusy] = useState(false);
+
+  // Show success toast when redirected from email verification
+  useEffect(() => {
+    if (searchParams.get('verified') === '1') {
+      setSuccess('Email verified successfully. Please sign in.');
+      // Clear the URL param so it doesn't persist on refresh
+      navigate('/login', { replace: true });
+    }
+  }, [searchParams, navigate]);
 
   const submit = async (e) => {
     e.preventDefault();
+    if (busy) return;
+    setBusy(true);
     const res = await login(email, password);
-    if (res.ok) navigate(res.user.role === 'guest' ? '/account' : from, { replace: true });
-    else { setError(res.error || 'Those credentials were not recognised.'); if (res.code === 'EMAIL_NOT_VERIFIED') navigate(`/verify-email?email=${encodeURIComponent(email)}`); }
+    if (res.ok) {
+      const target = res.user.role === 'guest' ? (from || '/account') : from;
+      navigate(target, { replace: true });
+    } else {
+      setError(res.error || 'Those credentials were not recognised.');
+      setBusy(false);
+      if (res.code === 'EMAIL_NOT_VERIFIED') navigate(`/verify-email?email=${encodeURIComponent(email)}`);
+    }
   };
-  const requestReset = async () => { try { await authApi.forgotPassword(resetEmail); setSent(true); setResetError(''); } catch (e) { setResetError(e.message); } };
-  const resetPassword = async () => { try { await authApi.resetPassword(resetEmail, otp, newPassword); setForgot(false); setError(''); setSuccess('Password reset. You can now sign in.'); } catch (e) { setResetError(e.message); } };
+  const requestReset = async () => {
+    if (reqBusy) return;
+    setReqBusy(true);
+    try { await authApi.forgotPassword(resetEmail); setSent(true); setResetError(''); } catch (e) { setResetError(e.message); }
+    setReqBusy(false);
+  };
+  const resetPassword = async () => {
+    if (pwBusy) return;
+    setPwBusy(true);
+    try { await authApi.resetPassword(resetEmail, otp, newPassword); setForgot(false); setError(''); setSuccess('Password reset. You can now sign in.'); } catch (e) { setResetError(e.message); }
+    setPwBusy(false);
+  };
 
   return (
     <div className="login">
@@ -51,9 +82,9 @@ export default function Login() {
         >
           <Link to="/" className="login__brand">LuxuryStay</Link>
           <div className="login__visual-copy">
-            <p className="eyebrow" style={{ color: 'var(--brass-bright)' }}>Staff Portal</p>
-            <h1 className="login__headline">The house, <span className="serif-italic">behind the scenes.</span></h1>
-            <p className="login__sub">One console for reservations, rooms, housekeeping, billing, and the analytics that keep it all in tune.</p>
+            <p className="eyebrow" style={{ color: 'var(--brass-bright)' }}>Welcome back</p>
+            <h1 className="login__headline">A stay that feels <span className="serif-italic">like home.</span></h1>
+            <p className="login__sub">Manage reservations, rooms, housekeeping, billing, and the analytics that keep the house running.</p>
           </div>
           <Link to="/" className="login__back"><Icon name="arrowLeft" size={15} /> Back to website</Link>
         </motion.div>
@@ -99,7 +130,7 @@ export default function Login() {
               </motion.p>
             )}
 
-            <button className="btn btn--block" type="submit">Sign in <Icon name="arrowRight" size={16} /></button>
+            <button className="btn btn--block" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'} <Icon name="arrowRight" size={16} /></button>
           </form>
 
           <button type="button" className="login__forgot" onClick={() => { setResetEmail(email); setSent(false); setForgot(true); }}>
@@ -115,14 +146,14 @@ export default function Login() {
       <Modal
         open={forgot}
         onClose={() => setForgot(false)}
-title={sent ? 'Enter your reset code' : 'Reset your password'}
-          subtitle={sent ? 'Use the six-digit code sent to your email.' : "We'll send a secure reset code to your email."}
+        title={sent ? 'Enter your reset code' : 'Reset your password'}
+        subtitle={sent ? 'Use the six-digit code sent to your email.' : "We'll send a secure reset code to your email."}
         footer={sent
-          ? <><button className="btn btn--outline" onClick={() => setForgot(false)}>Cancel</button><button className="btn" disabled={!/^\d{6}$/.test(otp) || newPassword.length < 8} onClick={resetPassword}>Reset password</button></>
+          ? <><button className="btn btn--outline" disabled={pwBusy} onClick={() => setForgot(false)}>Cancel</button><button className="btn" disabled={!/^\d{6}$/.test(otp) || newPassword.length < 8 || pwBusy} onClick={resetPassword}>{pwBusy ? 'Resetting…' : 'Reset password'}</button></>
           : <>
-              <button className="btn btn--outline" onClick={() => setForgot(false)}>Cancel</button>
-              <button className="btn" disabled={!/\S+@\S+\.\S+/.test(resetEmail)} onClick={requestReset}>Send code</button>
-            </>}
+            <button className="btn btn--outline" disabled={reqBusy} onClick={() => setForgot(false)}>Cancel</button>
+            <button className="btn" disabled={!/\S+@\S+\.\S+/.test(resetEmail) || reqBusy} onClick={requestReset}>{reqBusy ? 'Sending…' : 'Send code'}</button>
+          </>}
       >
         {sent ? (
           <p className="text-muted" style={{ lineHeight: 1.7 }}>

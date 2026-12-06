@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { motion, useScroll, useTransform } from 'framer-motion';
+import { motion, useScroll, useSpring, useTransform } from 'framer-motion';
 import SmartImage from '../../components/common/SmartImage.jsx';
 import Reveal, { Words } from '../../components/common/Reveal.jsx';
 import Icon from '../../components/common/Icon.jsx';
@@ -97,7 +97,7 @@ export default function Home() {
   const { rooms } = useData();
   const bandRef = useRef(null);
   const { scrollYProgress } = useScroll({ target: bandRef, offset: ['start end', 'end start'] });
-  const bandY = useTransform(scrollYProgress, [0, 1], ['-12%', '12%']);
+  const bandY = useSpring(useTransform(scrollYProgress, [0, 1], ['-12%', '12%']), { stiffness: 90, damping: 24, mass: 0.4 });
   
   const uniqueRooms = useMemo(() => {
     const map = new Map();
@@ -131,7 +131,14 @@ export default function Home() {
       {/* ------------------------------ Hero ------------------------------ */}
       <section className="hero">
         <div className="hero__media">
-          <SmartImage src={img.heroPool(1920, 75)} alt="LuxuryStay lagoon pool at golden hour" eager label="LuxuryStay" />
+          <SmartImage 
+            src={img.heroPool(1920, 75)} 
+            alt="LuxuryStay lagoon pool at golden hour" 
+            eager 
+            label="LuxuryStay"
+            fetchPriority="high"
+            sizes="100vw"
+          />
         </div>
         <div className="hero__scrim" />
         <div className="hero__grain grain" />
@@ -140,15 +147,15 @@ export default function Home() {
             className="eyebrow hero__eyebrow"
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.3, duration: 0.8 }}
+            transition={{ delay: 0.15, duration: 0.6 }}
           >
             <span className="rule" style={{ width: 40 }} /> Est. {hotelInfo.established} · {hotelInfo.city}
           </motion.p>
 
           <h1 className="hero__title">
-            <Words text="The art of the" delay={0.5} />{' '}
-            <em><Words text="unhurried" delay={0.95} /></em>{' '}
-            <Words text="stay." delay={1.25} />
+            <Words text="The art of the" delay={0.3} />{' '}
+            <em><Words text="unhurried" delay={0.5} /></em>{' '}
+            <Words text="stay." delay={0.7} />
           </h1>
 
           <div className="hero__meta">
@@ -156,7 +163,7 @@ export default function Home() {
               className="hero__lead"
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 1.5, duration: 0.8 }}
+              transition={{ delay: 0.85, duration: 0.6 }}
             >
               A botanical sanctuary of {hotelInfo.properties} houses, where marble, brass and
               greenery meet service refined over a century.
@@ -165,7 +172,7 @@ export default function Home() {
               className="hero__cta"
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 1.7, duration: 0.8 }}
+              transition={{ delay: 1.0, duration: 0.6 }}
             >
               <Link to="/booking" className="btn">Reserve a Suite</Link>
               <Link to="/rooms" className="btn btn--outline">Explore the Collection</Link>
@@ -264,15 +271,17 @@ export default function Home() {
 
           <div className="exp-grid">
             {experiences.map((x, i) => (
-              <Reveal key={x.id} delay={(i % 3) * 0.08} className={`exp-card img-zoom ${i === 0 ? 'exp-card--tall' : ''}`}>
-                <SmartImage src={x.image(800, 68)} alt={x.name} ratio={i === 0 ? '4 / 5' : '4 / 3'} label={x.name} />
-                <div className="exp-card__scrim" />
-                <div className="exp-card__body">
-                  <span className="exp-card__kicker">{x.kicker}</span>
-                  <h3 className="exp-card__name">{x.name}</h3>
-                  <p className="exp-card__blurb">{x.blurb}</p>
-                  <span className="exp-card__hours"><Icon name="clock" size={14} /> {x.hours}</span>
-                </div>
+              <Reveal key={x.id} delay={(i % 3) * 0.08}>
+                <Link to="/experiences" className={`exp-card img-zoom ${i === 0 ? 'exp-card--tall' : ''}`}>
+                  <SmartImage src={x.image(800, 68)} alt={x.name} ratio={i === 0 ? '4 / 5' : '4 / 3'} label={x.name} />
+                  <div className="exp-card__scrim" />
+                  <div className="exp-card__body">
+                    <span className="exp-card__kicker">{x.kicker}</span>
+                    <h3 className="exp-card__name">{x.name}</h3>
+                    <p className="exp-card__blurb">{x.blurb}</p>
+                    <span className="exp-card__hours"><Icon name="clock" size={14} /> {x.hours}</span>
+                  </div>
+                </Link>
               </Reveal>
             ))}
           </div>
@@ -285,10 +294,14 @@ export default function Home() {
       {/* ------------------------- Signature band ------------------------- */}
       <section className="band" ref={bandRef}>
         <motion.div className="band__media" style={{ y: bandY }}>
-          <SmartImage src={img.suiteView(1920, 72)} alt="A suite view over the gardens" label="LuxuryStay" />
+          <SmartImage 
+            src={img.suiteView(1920, 72)} 
+            alt="A suite view over the gardens" 
+            label="LuxuryStay"
+            sizes="100vw"
+          />
         </motion.div>
         <div className="band__scrim" />
-        <div className="band__grain grain" />
         <div className="container container--wide band__inner">
           <Reveal>
             <Icon name="quote" size={40} className="band__quote" />
@@ -326,7 +339,12 @@ export default function Home() {
       {/* ------------------------------ CTA ------------------------------- */}
       <section className="cta">
         <div className="cta__media">
-          <SmartImage src={img.exterior(1920, 72)} alt="LuxuryStay at dusk" label="LuxuryStay" />
+          <SmartImage 
+            src={img.exterior(1920, 72)} 
+            alt="LuxuryStay at dusk" 
+            label="LuxuryStay"
+            sizes="100vw"
+          />
         </div>
         <div className="cta__scrim" />
         <div className="container container--wide cta__inner">

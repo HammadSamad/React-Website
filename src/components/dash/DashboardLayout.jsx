@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import Icon from '../common/Icon.jsx';
+import RouteFallback from '../common/RouteFallback.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useData } from '../../context/DataContext.jsx';
 import { MODULE_BY_ROUTE } from '../../data/hotel.js';
@@ -10,13 +11,14 @@ const NAV = [
   { to: '/dashboard', label: 'Overview', icon: 'dashboard', end: true },
   { to: '/dashboard/reservations', label: 'Reservations', icon: 'calendar', roles: ['admin', 'manager', 'receptionist'] },
   { to: '/dashboard/checkinout', label: 'Check-in / out', icon: 'key', roles: ['admin', 'manager', 'receptionist'] },
-  { to: '/dashboard/rooms', label: 'Rooms', icon: 'door', roles: ['admin', 'manager', 'receptionist', 'housekeeping', 'maintenance'] },
+  { to: '/dashboard/rooms', label: 'Rooms', icon: 'door', roles: ['admin', 'manager', 'receptionist'] },
   { to: '/dashboard/guests', label: 'Guests', icon: 'users', roles: ['admin', 'manager', 'receptionist'] },
   { to: '/dashboard/housekeeping', label: 'Housekeeping', icon: 'broom', roles: ['admin', 'manager', 'receptionist', 'housekeeping', 'maintenance'] },
   { to: '/dashboard/services', label: 'Services', icon: 'sparkles', roles: ['admin', 'manager', 'receptionist', 'housekeeping'] },
   { to: '/dashboard/billing', label: 'Billing', icon: 'receipt', roles: ['admin', 'manager', 'receptionist'] },
   { to: '/dashboard/payments', label: 'Payments', icon: 'creditCard', roles: ['admin', 'manager', 'receptionist'] },
   { to: '/dashboard/feedback', label: 'Feedback', icon: 'chat', roles: ['admin', 'manager'] },
+  { to: '/dashboard/contact', label: 'Contact', icon: 'mail', roles: ['admin', 'manager'] },
   { to: '/dashboard/reports', label: 'Reports', icon: 'chart', roles: ['admin', 'manager'] },
   { to: '/dashboard/staff', label: 'Staff', icon: 'shield', roles: ['admin', 'manager'] },
   { to: '/dashboard/notifications', label: 'Notifications', icon: 'bell', roles: ['admin', 'manager', 'receptionist', 'housekeeping', 'maintenance'] },
@@ -25,6 +27,19 @@ const NAV = [
 
 const initials = (name = '') => name.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 const greeting = (h) => (h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening');
+
+// Leaf component: only this re-renders on the 30s clock tick, so the dashboard
+// <Outlet/> subtree is no longer re-rendered every tick.
+function LiveGreeting({ name }) {
+  const now = useNow();
+  const longDate = now.toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  return (
+    <>
+      <span className="dash-top__hi">{greeting(now.getHours())}, {name}</span>
+      <span className="dash-top__date">{longDate}</span>
+    </>
+  );
+}
 
 function timeAgo(value) {
   const ts = value instanceof Date ? value.getTime()
@@ -42,19 +57,17 @@ function timeAgo(value) {
 
 export default function DashboardLayout() {
   const { user, logout } = useAuth();
-  const now = useNow();
-  const longDate = now.toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  const { notifications, markNotificationRead, markAllNotificationsRead, clearNotifications, rolePolicies } = useData();
+  const { notifications, markNotificationRead, markAllNotificationsRead, clearNotifications, rolePolicies, loadErrors, clearLoadErrors } = useData();
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const bellRef = useRef(null);
-const staffNotifications = notifications.filter((n) => {
+  const staffNotifications = useMemo(() => notifications.filter((n) => {
     const aud = String(n.audience ?? '');
     return aud !== 'guest' && !aud.startsWith('guest:');
-  });
-  const unread = staffNotifications.filter((n) => !(n.isRead ?? n.read)).length;
+  }), [notifications]);
+  const unread = useMemo(() => staffNotifications.filter((n) => !(n.isRead ?? n.read)).length, [staffNotifications]);
 
   const isUnread = (n) => !(n.isRead ?? n.read);
 
@@ -75,6 +88,14 @@ const staffNotifications = notifications.filter((n) => {
     window.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey); };
   }, [notifOpen]);
+
+  // Close the mobile sidebar with Escape.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
 
   const links = NAV.filter((n) => {
     if (!n.roles) return true;
@@ -115,6 +136,7 @@ const staffNotifications = notifications.filter((n) => {
 
   return (
     <div className="dash">
+      <a href="#dash-content" className="skip-link">Skip to content</a>
       {/* Desktop sidebar */}
       <aside className="dash-side">{Sidebar}</aside>
 
@@ -139,8 +161,7 @@ const staffNotifications = notifications.filter((n) => {
         <header className="dash-top">
           <button className="dash-top__burger" onClick={() => setOpen(true)} aria-label="Open menu"><Icon name="menu" size={20} /></button>
           <div className="dash-top__greet">
-            <span className="dash-top__hi">{greeting(now.getHours())}, {user?.name?.split(' ')[0]}</span>
-            <span className="dash-top__date">{longDate}</span>
+            <LiveGreeting name={user?.name?.split(' ')[0]} />
           </div>
           <div className="dash-top__actions">
             <Link to="/" className="dash-top__site"><Icon name="arrowUpRight" size={15} /> View website</Link>
@@ -200,14 +221,23 @@ const staffNotifications = notifications.filter((n) => {
             </div>
           </div>
         </header>
-        <main className="dash-content">
+        <main className="dash-content" id="dash-content">
+          {loadErrors.length > 0 && (
+            <div className="dash-alert" role="alert">
+              <Icon name="ban" size={16} />
+              <span>Some dashboard data could not be loaded ({loadErrors.join(', ')}). Showing what we could fetch.</span>
+              <button className="dash-alert__close" onClick={clearLoadErrors} aria-label="Dismiss"><Icon name="close" size={14} /></button>
+            </div>
+          )}
           <motion.div
             key={location.pathname}
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
           >
-            <Outlet />
+            <Suspense fallback={<RouteFallback />}>
+              <Outlet />
+            </Suspense>
           </motion.div>
         </main>
       </div>

@@ -20,6 +20,7 @@ const MAP = {
   open: ['maintenance', 'Open'],
   resolved: ['available', 'Resolved'],
   paid: ['available', 'Paid'],
+  partially_paid: ['occupied', 'Partially Paid'],
   refunded: ['refunded', 'Refunded'],
   failed: ['occupied', 'Failed'],
   // guest services

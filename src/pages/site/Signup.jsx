@@ -14,25 +14,29 @@ export default function Signup() {
   const [error, setError] = useState('');
   const [show, setShow] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   const set = (k) => (e) => { setForm((f) => ({ ...f, [k]: e.target.value })); setError(''); };
   const setName = (e) => { setForm((f) => ({ ...f, name: e.target.value.replace(/[^A-Za-z\s]/g, '') })); setError(''); };
-  const setPhone = (e) => { setForm((f) => ({ ...f, phone: e.target.value.replace(/\D/g, '').slice(0, 15) })); setError(''); };
+  const setPhone = (e) => { setForm((f) => ({ ...f, phone: e.target.value.replace(/[^\d\s().+\-/]/g, '').slice(0, 20) })); setError(''); };
 
   const submit = async (e) => {
     e.preventDefault();
+    if (busy) return;
     if (form.name.length < 4) return setError('Full name must contain at least 4 letters.');
     if (form.password.length < 8) return setError('Please choose a password of at least 8 characters.');
     if (form.password !== form.confirm) return setError('Those passwords do not match.');
 
     const nameRegex = /^(?=(?:[^A-Za-z]*[A-Za-z]){4})[A-Za-z]+(?:\s+[A-Za-z]+)*$/;
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    const phoneRegex = /^\d{11,15}$/;
+    const phoneRegex = /^(?=(?:\D*\d){11,15}\D*$)[\d\s.+\-\/]*$/;
     if (!nameRegex.test(form.name)) return setError('Full name must contain at least 4 letters — numbers and special characters are not allowed.');
     if (!emailRegex.test(form.email)) return setError('Please enter a valid email address.');
-    if (!phoneRegex.test(form.phone)) return setError('Phone number must be 11 to 15 digits — numbers only.');
+    if (!phoneRegex.test(form.phone)) return setError('Phone number must be 11 to 15 digits.');
 
+    setBusy(true);
     const res = await signup({ name: form.name, email: form.email, phone: form.phone, password: form.password });
+    setBusy(false);
     if (res.ok) {
       notify('Your verification code has been sent.');
       navigate(`/verify-email?email=${encodeURIComponent(form.email)}`, { replace: true });
@@ -88,7 +92,7 @@ export default function Signup() {
               <input className="input" type="email" name="email" required autoComplete="email" pattern="^[^\s@]+@[^\s@]+\.[^\s@]+$" title="Please enter a valid email address"
                 value={form.email} onChange={set('email')} placeholder="you@email.com" />
             </label>
-            <label className="field"><span className="field-label">Phone</span><input className="input" name="tel" required autoComplete="tel" inputMode="numeric" maxLength="15" pattern="^\d{11,15}$" title="Phone number must be 11 to 15 digits — numbers only" value={form.phone} onChange={setPhone} placeholder="e.g. 03001234567" /></label>
+            <label className="field"><span className="field-label">Phone</span><input className="input" name="tel" required autoComplete="tel" inputMode="tel" maxLength="20" pattern="^(?=(?:\D*\d){11,15}\D*$)[\d\s.+\-\/]*$" title="Phone number must contain 11 to 15 digits" value={form.phone} onChange={setPhone} placeholder="e.g. +65 9128 4567" /></label>
             <label className="field">
               <span className="field-label">Password</span>
               <div className="login__password">
@@ -116,7 +120,7 @@ export default function Signup() {
               </motion.p>
             )}
 
-            <button className="btn btn--block" type="submit">Create account <Icon name="arrowRight" size={16} /></button>
+            <button className="btn btn--block" type="submit" disabled={busy}>{busy ? 'Creating account…' : 'Create account'} <Icon name={busy ? 'loader' : 'arrowRight'} size={16} /></button>
           </form>
 
           <p className="login__alt">

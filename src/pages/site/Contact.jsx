@@ -4,7 +4,7 @@ import Reveal from '../../components/common/Reveal.jsx';
 import Icon from '../../components/common/Icon.jsx';
 import Select from '../../components/common/Select.jsx';
 import { useData } from '../../context/DataContext.jsx';
-import { feedbackApi } from '../../lib/api.js';
+import { contactApi } from '../../lib/api.js';
 import { hotelInfo } from '../../data/hotel.js';
 const details = (info) => [
   { icon: 'mapPin', label: 'Visit', lines: [info.address, `${info.city}`] },
@@ -27,7 +27,7 @@ export default function Contact() {
     if (sending || sent) return;
     setState('sending');
     try {
-      await feedbackApi.contact(form);
+      await contactApi.submit(form);
       setState('sent');
       notify('Thank you — your message has reached our concierge.', 'success');
       setForm({ name: '', email: '', subject: 'Reservation enquiry', message: '' });
@@ -71,7 +71,7 @@ export default function Contact() {
                 <Select
                   label="Subject"
                   value={form.subject}
-                  onChange={set('subject')}
+                  onChange={(v) => setForm((f) => ({ ...f, subject: v }))}
                   options={['Reservation enquiry', 'Private event or wedding', 'Dining reservation', 'Press & partnerships', 'Something else']}
                 />
               </label>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import PageHero from '../../components/site/PageHero.jsx';
 import Reveal from '../../components/common/Reveal.jsx';
 import Stars from '../../components/common/Stars.jsx';
@@ -6,6 +6,8 @@ import Icon from '../../components/common/Icon.jsx';
 import Select from '../../components/common/Select.jsx';
 import { feedbackApi } from '../../lib/api.js';
 import { testimonials } from '../../data/hotel.js';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { useData } from '../../context/DataContext.jsx';
 const CATEGORIES = ['Overall', 'Service', 'Room', 'Dining', 'Spa', 'Amenities'];
 const initials = (n = '') => n.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 const fmt = (iso) => {
@@ -16,12 +18,32 @@ const fmt = (iso) => {
 const BLANK = { rating: 5, name: '', category: 'Overall', comment: '' };
 
 export default function Reviews() {
+  const { user } = useAuth();
+  const { reservations } = useData();
   const [reviews, setReviews] = useState([]);
   const [form, setForm] = useState(BLANK);
   const [hover, setHover] = useState(0);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Check if user is eligible to review: logged in as guest with completed stays
+  const guestId = user?.guestId?._id || user?.guestId?.id || user?.guestId;
+  const hasCompletedStay = useMemo(() => {
+    if (!guestId) return false;
+    return reservations.some((r) => {
+      const rGuestId = r.guestId?._id || r.guestId?.id || r.guestId;
+      return String(rGuestId) === String(guestId) && (r.bookingStatus || r.status) === 'checked-out';
+    });
+  }, [guestId, reservations]);
+
+  const isEligible = !!user && user.role === 'guest' && hasCompletedStay;
+
+  const loadReviews = useCallback(() => {
+    feedbackApi.publicReviews()
+      .then((data) => { setReviews(Array.isArray(data) ? data : []); })
+      .catch(() => setReviews([]));
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -41,6 +63,7 @@ export default function Reviews() {
     return d;
   }, [reviews]);
 
+  const [limit, setLimit] = useState(9);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const submit = async (e) => {
     e.preventDefault();
@@ -54,6 +77,7 @@ export default function Reviews() {
         message: form.comment.trim(),
         category: form.category,
       });
+      loadReviews();
       setForm(BLANK);
       setSent(true);
       setTimeout(() => setSent(false), 4000);
@@ -126,7 +150,7 @@ export default function Reviews() {
                 <h2 className="sec-head__title">What guests are saying</h2>
               </Reveal>
               <div className="rv-list">
-                {reviews.slice(0, 9).map((f, i) => (
+                {reviews.slice(0, limit).map((f, i) => (
                   <Reveal as="article" className="rv-card" key={f._id || f.id} delay={(i % 3) * 0.08}>
                     <div className="rv-card__top">
                       <span className="rv-card__avatar">{initials(nameOf(f))}</span>
@@ -142,56 +166,79 @@ export default function Reviews() {
                 {total === 0 && (
                   <p className="rv-empty">Be the first to share your stay with us.</p>
                 )}
+                {total > limit && (
+                  <button className="btn btn--outline" style={{ marginTop: '1.5rem' }} onClick={() => setLimit((n) => n + 9)}>Load more reviews</button>
+                )}
               </div>
             </div>
 
             <aside className="rv-form-card">
               <h3 className="rv-form-card__title">Share your experience</h3>
-              <p className="rv-form-card__sub">Recently stayed with us? We would love to hear how it went.</p>
-              <form onSubmit={submit} className="rv-form">
-                <div className="field">
-                  <span className="field-label">Your rating</span>
-                  <div className="rv-stars-pick" role="radiogroup" aria-label="Your rating">
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <button
-                        type="button"
-                        key={n}
-                        className="rv-stars-pick__btn"
-                        aria-label={`${n} star${n > 1 ? 's' : ''}`}
-                        aria-checked={form.rating === n}
-                        role="radio"
-                        onMouseEnter={() => setHover(n)}
-                        onMouseLeave={() => setHover(0)}
-                        onClick={() => setForm((f) => ({ ...f, rating: n }))}
-                      >
-                        <Icon name="star" size={26} style={{ color: (hover || form.rating) >= n ? 'var(--brass)' : 'var(--forest-line-2)' }} />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <label className="field">
-                  <span className="field-label">Name</span>
-                  <input className="input" value={form.name} onChange={set('name')} placeholder="Your name (optional)" />
-                </label>
-                <label className="field">
-                  <span className="field-label">Category</span>
-                  <Select
-                    variant="dark"
-                    label="Category"
-                    value={form.category}
-                    onChange={set('category')}
-                    options={CATEGORIES}
-                  />
-                </label>
-                <label className="field">
-                  <span className="field-label">Your review</span>
-                  <textarea className="textarea" rows={4} required value={form.comment} onChange={set('comment')} placeholder="Tell us about your stay…" />
-                </label>
-                {error && <p className="rv-form-card__error">{error}</p>}
-                <button className="btn btn--block" type="submit" disabled={sent || submitting}>
-                  {sent ? (<><Icon name="check" size={16} /> Thank you</>) : (submitting ? (<>Submitting…</>) : (<>Submit review <Icon name="arrowRight" size={16} /></>))}
-                </button>
-              </form>
+              {isEligible ? (
+                <>
+                  <p className="rv-form-card__sub">Recently stayed with us? We would love to hear how it went.</p>
+                  <form onSubmit={submit} className="rv-form">
+                    <div className="field">
+                      <span className="field-label">Your rating</span>
+                      <div className="rv-stars-pick" role="radiogroup" aria-label="Your rating">
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <button
+                            type="button"
+                            key={n}
+                            className="rv-stars-pick__btn"
+                            aria-label={`${n} star${n > 1 ? 's' : ''}`}
+                            aria-checked={form.rating === n}
+                            role="radio"
+                            onMouseEnter={() => setHover(n)}
+                            onMouseLeave={() => setHover(0)}
+                            onClick={() => setForm((f) => ({ ...f, rating: n }))}
+                          >
+                            <Icon name="star" size={26} style={{ color: (hover || form.rating) >= n ? 'var(--brass)' : 'var(--forest-line-2)' }} />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <label className="field">
+                      <span className="field-label">Name</span>
+                      <input className="input" value={form.name} onChange={set('name')} placeholder="Your name (optional)" />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Category</span>
+                      <Select
+                        variant="dark"
+                        label="Category"
+                        value={form.category}
+                        onChange={set('category')}
+                        options={CATEGORIES}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Your review</span>
+                      <textarea className="textarea" rows={4} required value={form.comment} onChange={set('comment')} placeholder="Tell us about your stay…" />
+                    </label>
+                    {error && <p className="rv-form-card__error">{error}</p>}
+                    <button className="btn btn--block" type="submit" disabled={sent || submitting}>
+                      {sent ? (<><Icon name="check" size={16} /> Thank you</>) : (submitting ? (<>Submitting…</>) : (<>Submit review <Icon name="arrowRight" size={16} /></>))}
+                    </button>
+                  </form>
+                </>
+              ) : (
+                <>
+                  {!user ? (
+                    <p className="rv-form-card__sub">
+                      <a href="/login" className="link-underline">Sign in</a> to share your experience after your stay.
+                    </p>
+                  ) : user.role !== 'guest' ? (
+                    <p className="rv-form-card__sub">Guest reviews are reserved for registered guests who have completed a stay.</p>
+                  ) : !hasCompletedStay ? (
+                    <p className="rv-form-card__sub">
+                      You can submit a review after your first completed stay. <a href="/account" className="link-underline">View your bookings</a>.
+                    </p>
+                  ) : (
+                    <p className="rv-form-card__sub">Thank you for staying with us. The review form will appear here.</p>
+                  )}
+                </>
+              )}
             </aside>
           </div>
         </div>

@@ -7,13 +7,14 @@ import { MODULE_BY_ROUTE } from '../data/hotel.js';
    supplied (directly or via MODULE_BY_ROUTE for the current path), the role's
    server-configured module policy wins; admin always passes. A `roles` list is
    the fallback while policies are the authoritative gate, matching the API. */
-export default function ProtectedRoute({ children, roles, module, redirectTo = '/dashboard' }) {
+export default function ProtectedRoute({ children, roles, module, redirectTo }) {
   const { user, isAuthed } = useAuth();
   const { rolePolicies } = useData();
   const location = useLocation();
 
   if (!isAuthed) {
-    return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+    const redirectUrl = location.pathname + location.search;
+    return <Navigate to="/login" state={{ from: redirectUrl }} replace />;
   }
 
   const moduleKey = module || MODULE_BY_ROUTE[location.pathname];
@@ -27,7 +28,10 @@ export default function ProtectedRoute({ children, roles, module, redirectTo = '
     allowed = roles ? roles.includes(user.role) : true;
   }
   if (!allowed) {
-    return <Navigate to={redirectTo} replace />;
+    const home = user.role === 'guest' ? '/account' : '/dashboard/unauthorized';
+    const target = redirectTo || home;
+    if (target === location.pathname) return <Navigate to="/login" replace />;
+    return <Navigate to={target} replace />;
   }
   return children;
 }

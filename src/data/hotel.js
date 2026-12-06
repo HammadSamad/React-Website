@@ -101,6 +101,7 @@ export const MODULES = [
   { key: 'billing', label: 'Billing' },
   { key: 'payments', label: 'Payments' },
   { key: 'feedback', label: 'Feedback' },
+  { key: 'contact', label: 'Contact' },
   { key: 'reports', label: 'Reports' },
   { key: 'staff', label: 'Staff' },
   { key: 'notifications', label: 'Notifications' },
@@ -109,12 +110,12 @@ export const MODULES = [
 ];
 
 export const DEFAULT_ROLE_POLICIES = {
-  admin: { overview: true, reservations: true, checkinout: true, rooms: true, guests: true, housekeeping: true, services: true, billing: true, payments: true, feedback: true, reports: true, staff: true, notifications: true, settings: true, roles: true },
-  manager: { overview: true, reservations: true, checkinout: true, rooms: true, guests: true, housekeeping: true, services: true, billing: true, payments: true, feedback: true, reports: true, staff: true, notifications: true, settings: false, roles: false },
-  receptionist: { overview: true, reservations: true, checkinout: true, rooms: true, guests: true, housekeeping: true, services: true, billing: true, payments: true, feedback: false, reports: false, staff: false, notifications: true, settings: false, roles: false },
-  housekeeping: { overview: true, reservations: false, checkinout: false, rooms: false, guests: false, housekeeping: true, services: true, billing: false, payments: false, feedback: false, reports: false, staff: false, notifications: true, settings: false, roles: false },
-  maintenance: { overview: true, reservations: false, checkinout: false, rooms: false, guests: false, housekeeping: true, services: false, billing: false, payments: false, feedback: false, reports: false, staff: false, notifications: true, settings: false, roles: false },
-  guest: { overview: false, reservations: false, checkinout: false, rooms: false, guests: false, housekeeping: false, services: false, billing: false, payments: false, feedback: false, reports: false, staff: false, notifications: false, settings: false, roles: false },
+  admin: { overview: true, reservations: true, checkinout: true, rooms: true, guests: true, housekeeping: true, services: true, billing: true, payments: true, feedback: true, reports: true, staff: true, notifications: true, settings: true, roles: true, contact: true },
+  manager: { overview: true, reservations: true, checkinout: true, rooms: true, guests: true, housekeeping: true, services: true, billing: true, payments: true, feedback: true, reports: true, staff: true, notifications: true, settings: false, roles: false, contact: true },
+  receptionist: { overview: true, reservations: true, checkinout: true, rooms: true, guests: true, housekeeping: true, services: true, billing: true, payments: true, feedback: false, reports: false, staff: false, notifications: true, settings: false, roles: false, contact: false },
+  housekeeping: { overview: true, reservations: false, checkinout: false, rooms: false, guests: false, housekeeping: true, services: true, billing: false, payments: false, feedback: false, reports: false, staff: false, notifications: true, settings: false, roles: false, contact: false },
+  maintenance: { overview: true, reservations: false, checkinout: false, rooms: false, guests: false, housekeeping: true, services: false, billing: false, payments: false, feedback: false, reports: false, staff: false, notifications: true, settings: false, roles: false, contact: false },
+  guest: { overview: false, reservations: false, checkinout: false, rooms: false, guests: false, housekeeping: false, services: false, billing: false, payments: false, feedback: false, reports: false, staff: false, notifications: false, settings: false, roles: false, contact: false },
 };
 
 export const MODULE_BY_ROUTE = {
@@ -128,6 +129,7 @@ export const MODULE_BY_ROUTE = {
   '/dashboard/billing': 'billing',
   '/dashboard/payments': 'payments',
   '/dashboard/feedback': 'feedback',
+  '/dashboard/contact': 'contact',
   '/dashboard/reports': 'reports',
   '/dashboard/staff': 'staff',
   '/dashboard/notifications': 'notifications',

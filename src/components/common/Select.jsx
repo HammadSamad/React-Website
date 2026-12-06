@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 const norm = (o) => (typeof o === 'object' && o !== null ? o : { value: o, label: String(o) });
+const EMPTY = [];
 
 export default function Select({
   value,
   onChange,
-  options = [],
+  options = EMPTY,
   label = '',
   icon = null,
   variant = 'field',
@@ -14,15 +15,20 @@ export default function Select({
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const rootRef = useRef(null);
-  const items = options.map(norm);
-  const sel = items.find((o) => o.value === value) || items[0];
+  const items = useMemo(() => options.map(norm), [options]);
+  const sel = useMemo(() => items.find((o) => o.value === value) || items[0], [items, value]);
+  const onChangeRef = useRef(onChange);
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
 
   useEffect(() => {
     if (open) setHi(Math.max(0, items.findIndex((o) => o.value === sel?.value)));
   }, [open, items, sel]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) return undefined;
     const onDown = (e) => {
       if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false);
     };
@@ -40,7 +46,10 @@ export default function Select({
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         const o = items[hi];
-        if (o) choose(o.value);
+        if (o) {
+          onChangeRef.current?.(o.value);
+          setOpen(false);
+        }
       } else if (e.key === 'Tab') {
         setOpen(false);
       }
@@ -51,7 +60,7 @@ export default function Select({
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
-  });
+  }, [open, items, hi]);
 
   const choose = (v) => {
     onChange(v);

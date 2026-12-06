@@ -8,6 +8,7 @@ import Reveal from '../../components/common/Reveal.jsx';
 import Icon from '../../components/common/Icon.jsx';
 import Stars from '../../components/common/Stars.jsx';
 import { useData } from '../../context/DataContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { reportsApi } from '../../lib/api.js';
 const ROOM_STATES = [
   { key: 'available', label: 'Available' },
@@ -18,7 +19,9 @@ const ROOM_STATES = [
 ];
 
 export default function Overview() {
-  const { reservations, rooms, guests, feedback, invoices } = useData();
+  const { reservations, rooms, guests, feedback, invoices, rolePolicies } = useData();
+  const { user } = useAuth();
+  const canReports = !!(user?.role === 'admin' || rolePolicies?.[user?.role]?.reports);
   const [liveData, setLiveData] = useState(null);
   const live = Boolean(liveData);
 
@@ -33,8 +36,8 @@ export default function Overview() {
   const guestMap = useMemo(() => Object.fromEntries(guests.map((g) => [g._id || g.id, g.guestName || g.name || g.username])), [guests]);
   const nameOf = (r) => r.guestId?.guestName || r.guestId?.username || guestMap[r.guestId] || 'Guest';
 
-  const arrivals = reservations.filter((r) => r.bookingStatus === 'confirmed' || r.status === 'arriving');
-  const departures = reservations.filter((r) => r.bookingStatus === 'checked-in' || r.status === 'departing');
+  const arrivals = useMemo(() => reservations.filter((r) => r.bookingStatus === 'confirmed' || r.status === 'arriving'), [reservations]);
+  const departures = useMemo(() => reservations.filter((r) => r.bookingStatus === 'checked-in' || r.status === 'departing'), [reservations]);
 
   const roomCounts = useMemo(() => {
     const c = {};
@@ -95,7 +98,10 @@ export default function Overview() {
     return Object.values(buckets);
   }, [invoices]);
 
-  const avgRating = feedback.length ? (feedback.reduce((s, f) => s + f.rating, 0) / feedback.length).toFixed(1) : '0.0';
+  const avgRating = useMemo(
+    () => (feedback.length ? (feedback.reduce((s, f) => s + f.rating, 0) / feedback.length).toFixed(1) : '0.0'),
+    [feedback]
+  );
   const initials = (n = '') => (String(n || '').split(' ').map((w) => w[0]).slice(0, 2).join('') || 'G').toUpperCase();
 
   return (
@@ -104,24 +110,28 @@ export default function Overview() {
         <Link to="/dashboard/reservations" className="btn btn--sm">New reservation</Link>
       </DashHeader>
 
-      <div className="kpi-grid">
-        <StatCard label="Occupancy" value={kp.occupancy} suffix="%" icon="door" />
-        <StatCard label="ADR" value={kp.adr} prefix="$" icon="trendingUp" />
-        <StatCard label="RevPAR" value={kp.revpar} prefix="$" icon="chart" />
-        <StatCard label="Revenue · MTD" value={kp.revenueMTD} prefix="$" icon="receipt" />
-        <StatCard label="Satisfaction" value={kp.satisfaction} decimals={1} icon="star" />
-      </div>
+      {canReports && (
+        <div className="kpi-grid">
+          <StatCard label="Occupancy" value={kp.occupancy} suffix="%" icon="door" />
+          <StatCard label="ADR" value={kp.adr} prefix="$" icon="trendingUp" />
+          <StatCard label="RevPAR" value={kp.revpar} prefix="$" icon="chart" />
+          <StatCard label="Revenue · MTD" value={kp.revenueMTD} prefix="$" icon="receipt" />
+          <StatCard label="Satisfaction" value={kp.satisfaction} decimals={1} icon="star" />
+        </div>
+      )}
 
       <div className="dash-grid dash-grid--2" style={{ marginBottom: '1.5rem' }}>
         <Reveal as="section" className="panel">
           <div className="panel__head">
             <div>
               <h2 className="panel__title">Occupancy</h2>
-              <p className="panel__sub">Last 14 days · currently {kp.occupancy}%</p>
+              <p className="panel__sub">Last 14 days · currently {canReports ? `${kp.occupancy}%` : '—'}</p>
             </div>
-            {live
-              ? <span className="badge badge--available"><span className="dot" />Live</span>
-              : <span className="badge badge--neutral">Syncing…</span>}
+            {canReports
+              ? (live
+                ? <span className="badge badge--available"><span className="dot" />Live</span>
+                : <span className="badge badge--neutral">Syncing…</span>)
+              : null}
           </div>
           <AreaChart data={occSeries} height={240} labels={['-14d', '-10d', '-6d', '-3d', 'Today']} />
         </Reveal>
@@ -147,9 +157,8 @@ export default function Overview() {
               <h2 className="panel__title">Revenue</h2>
               <p className="panel__sub">Trailing six months · paid invoices</p>
             </div>
-            <span className="td-mut">in thousands</span>
           </div>
-          <Bars data={revenueBars} height={240} format={(v) => `$${v}k`} />
+          <Bars data={revenueBars} height={240} format={(v) => `$${Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })}`} />
         </Reveal>
 
         <Reveal as="section" className="panel" delay={0.08}>

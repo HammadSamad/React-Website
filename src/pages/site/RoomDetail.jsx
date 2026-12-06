@@ -13,7 +13,10 @@ export default function RoomDetail() {
   const [room, setRoom] = useState(null);
   const [related, setRelated] = useState([]);
   const [active, setActive] = useState(0);
+  const [imgBroken, setImgBroken] = useState(false);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => { setImgBroken(false); }, [room?.images?.[active]?.url]);
 
   useEffect(() => {
     let active = true;
@@ -72,11 +75,14 @@ export default function RoomDetail() {
               transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
               style={{ height: '100%' }}
             >
-              <div className="smart-img" data-loaded="true" style={{ width: '100%', height: '100%' }}>
-                {galleryUrls[active]
-                  ? <img src={galleryUrls[active]} alt={`${room.roomType} view ${active + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  : <span className="room-card__media--fallback"><Icon name="bed" size={44} /><span>{room.roomType}</span></span>}
-              </div>
+              <SmartImage
+                src={galleryUrls[active]}
+                alt={`${room.roomType} view ${active + 1}`}
+                ratio="16 / 9"
+                onError={() => setImgBroken(true)}
+                widths={[800, 1200, 1600, 2000]}
+                sizes="100vw"
+              />
             </motion.div>
           </AnimatePresence>
           <Link to="/rooms" className="detail-back"><Icon name="arrowLeft" size={16} /> The Collection</Link>
@@ -89,9 +95,13 @@ export default function RoomDetail() {
               onClick={() => setActive(i)}
               aria-label={`View image ${i + 1}`}
             >
-              <div className="smart-img" data-loaded="true" style={{ width: '100%', height: '100%' }}>
-                <img src={g} alt="" />
-              </div>
+              <SmartImage
+                src={g}
+                alt=""
+                ratio="1 / 1"
+                widths={[150, 300, 450]}
+                sizes="120px"
+              />
             </button>
           ))}
         </div>

@@ -8,8 +8,8 @@ export default function Reveal({
   delay = 0,
   y = 26,
   once = true,
-  amount = 0.25,
-  duration = 0.8,
+  amount = 'some',
+  duration = 0.55,
   className = '',
   style,
   ...rest

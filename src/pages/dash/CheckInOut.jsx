@@ -6,7 +6,7 @@ import Icon from '../../components/common/Icon.jsx';
 import { useData } from '../../context/DataContext.jsx';
 import { checkInOutApi } from '../../lib/api.js';
 import { useToday } from '../../lib/useNow.js';
-import { money } from '../../data/hotel.js';
+import { useDebouncedValue } from '../../lib/useDebounced.js';
 export default function CheckInOut() {
     const { guests, rooms, reservations, notify, refreshAll } = useData();
     const today = useToday();
@@ -17,6 +17,10 @@ export default function CheckInOut() {
     const [modalType, setModalType] = useState('checkin');
     const [form, setForm] = useState({ guestId: '', roomId: '', reservationId: '', checkInDate: today, numberOfGuests: 1 });
     const [processing, setProcessing] = useState(false);
+    const [q, setQ] = useState('');
+    const debouncedQ = useDebouncedValue(q);
+    const [outTarget, setOutTarget] = useState(null);
+    const [outBusy, setOutBusy] = useState(false);
 
     const load = async () => {
         setLoading(true);
@@ -79,21 +83,32 @@ export default function CheckInOut() {
         }
     };
 
-    const doCheckOut = async (id) => {
+    const confirmOut = async () => {
+        if (outBusy || !outTarget) return;
+        setOutBusy(true);
         try {
-            const res = await checkInOutApi.checkOut(id);
+            const res = await checkInOutApi.checkOut(outTarget);
             notify('Guest checked out');
-            setCheckIns((list) => list.filter((c) => (c._id || c.id) !== id));
+            setCheckIns((list) => list.filter((c) => (c._id || c.id) !== outTarget));
             if (res?.invoice) notify(`Invoice #${String(res.invoice._id).slice(-6).toUpperCase()} created`, 'warn');
             refreshAll();
+            setOutTarget(null);
         } catch (e) {
             notify(e.message, 'error');
         }
+        setOutBusy(false);
     };
 
     const sorted = useMemo(() =>
         [...checkIns].sort((a, b) => new Date(b.checkInDate) - new Date(a.checkInDate)),
     [checkIns]);
+
+    const filtered = useMemo(() => {
+        if (!debouncedQ) return sorted;
+        const needle = debouncedQ.toLowerCase();
+        return sorted.filter((ci) => `${guestLabel(ci)} ${roomLabel(ci)}`.toLowerCase().includes(needle));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [debouncedQ, sorted]);
 
     return (
         <>
@@ -106,7 +121,7 @@ export default function CheckInOut() {
             <div className="dash-toolbar">
                 <div className="dash-search">
                     <Icon name="search" size={16} />
-                    <input placeholder="Active stays are pulled live from the check-in register…" disabled />
+                    <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search guest or room…" />
                 </div>
             </div>
 
@@ -121,9 +136,9 @@ export default function CheckInOut() {
                                 <tr><td colSpan={6} className="dash-empty"><Icon name="loader" size={22} /> Loading active stays…</td></tr>
                             ) : error ? (
                                 <tr><td colSpan={6} className="dash-empty"><Icon name="wifi" size={22} /> {error} <button className="btn btn--sm btn--outline" style={{ marginLeft: 12 }} onClick={load}>Retry</button></td></tr>
-                            ) : sorted.length === 0 ? (
-                                <tr><td colSpan={6} className="dash-empty"><Icon name="door" size={22} /> No checked-in guests right now.</td></tr>
-                            ) : sorted.map((ci) => (
+                            ) : filtered.length === 0 ? (
+                                <tr><td colSpan={6} className="dash-empty"><Icon name="door" size={22} /> No checked-in guests match your search.</td></tr>
+                            ) : filtered.map((ci) => (
                                 <tr key={ci._id || ci.id}>
                                     <td>{guestLabel(ci)}</td>
                                     <td>{roomLabel(ci)}</td>
@@ -131,7 +146,7 @@ export default function CheckInOut() {
                                     <td><code>{ci.keyReference || '—'}</code></td>
                                     <td><StatusBadge status="checked-in" /></td>
                                     <td>
-                                        <button className="btn btn--sm btn--outline" onClick={() => doCheckOut(ci._id || ci.id)}>
+                                        <button className="btn btn--sm btn--outline" onClick={() => setOutTarget(ci._id || ci.id)}>
                                             <Icon name="logout" size={14} /> Check out
                                         </button>
                                     </td>
@@ -179,6 +194,21 @@ export default function CheckInOut() {
                     <input className="input" type="number" min="1" step="1" value={form.numberOfGuests} onChange={(e) => setForm((f) => ({ ...f, numberOfGuests: e.target.value }))} />
                     {form.reservationId && <small className="field-hint">Pre-filled from the reservation — adjust if the party differs.</small>}
                 </label>
+            </Modal>
+
+            <Modal
+                open={!!outTarget}
+                onClose={() => setOutTarget(null)}
+                title="Check out guest?"
+                subtitle="Releases the room and creates the final invoice."
+                footer={<>
+                    <button className="btn btn--outline" onClick={() => setOutTarget(null)} disabled={outBusy}>Cancel</button>
+                    <button className="btn" onClick={confirmOut} disabled={outBusy}>
+                        <Icon name={outBusy ? 'loader' : 'logout'} size={15} /> {outBusy ? 'Checking out…' : 'Check out'}
+                    </button>
+                </>}
+            >
+                <p style={{ margin: 0, color: 'var(--ink-soft, #6b7280)', fontSize: '0.95rem' }}>Confirm that this guest is departing now. The room will be marked for housekeeping and any outstanding balance is invoiced.</p>
             </Modal>
         </>
     );
